@@ -1,0 +1,154 @@
+{{- define "trend" -}}
+{{- $trend := . -}}
+  <div class="legend">
+{{- range results}}
+    <span><i class="{{.}}"></i>{{hlabel .}}</span>
+{{- end}}
+  </div>
+  <div class="chart{{if gt (len $trend) 45}} dense{{end}}" role="img" aria-label="Sicherungen pro Tag, letzte {{len $trend}} Tage">
+{{- range $trend}}
+    <div class="col" title="{{dayTitle .}}">
+{{- range segments . $trend}}
+      <span class="{{.Class}}" style="height: calc({{.Height}}% - 2px)"></span>
+{{- end}}
+    </div>
+{{- end}}
+  </div>
+  <div class="axis{{if gt (len $trend) 45}} dense{{end}}">
+{{- range $i, $d := $trend}}
+    <span>{{if showLabel $trend $i}}{{$d.Label}}{{end}}</span>
+{{- end}}
+  </div>
+  <details>
+    <summary>Als Tabelle</summary>
+    <div class="wrap">
+    <table>
+      <thead><tr><th>Tag</th><th>Erfolgreich</th><th>Mit Warnungen</th><th>Fehlgeschlagen</th><th>Keine Sicherung</th></tr></thead>
+      <tbody>
+{{- range reverse $trend}}
+        <tr><td>{{.Label}}</td><td class="num">{{.OK}}</td><td class="num">{{.Warning}}</td><td class="num">{{.Error}}</td><td class="num">{{.None}}</td></tr>
+{{- end}}
+      </tbody>
+    </table>
+    </div>
+  </details>
+{{- end -}}
+
+{{- define "overview" -}}
+{{- $r := .R -}}{{- $links := .Links -}}{{- $base := .Base -}}
+<section class="tiles">
+  <div class="tile"><div class="muted">Gesamt</div><div class="num">{{$r.Summary.Total}}</div></div>
+{{- range statuses}}
+  <div class="tile {{.}}">
+    <div class="badge {{.}}"><i aria-hidden="true">{{icon .}}</i>{{label .}}</div>
+    <div class="num">{{count $r.Summary .}}</div>
+  </div>
+{{- end}}
+{{- if $r.Summary.ClusterErrors}}
+  <div class="tile error"><div class="badge error"><i aria-hidden="true">{{icon "error"}}</i>Cluster-Probleme</div><div class="num">{{$r.Summary.ClusterErrors}}</div></div>
+{{- end}}
+</section>
+
+{{- if $r.Trend}}
+<section class="card">
+  <div class="card-head"><h2>Verlauf – letzte {{$r.HistoryDays}} Tage</h2>
+    <span class="muted">Gäste mit Sicherungsjob, Ergebnis des letzten Laufs je Tag</span></div>
+{{template "trend" $r.Trend}}
+</section>
+{{- end}}
+
+<div class="controls" id="controls" hidden>
+  <button type="button" data-filter="all" class="active">Alle</button>
+  <button type="button" data-filter="problems">Nur Probleme</button>
+{{- range statuses}}
+  <button type="button" data-filter="{{.}}">{{label .}}</button>
+{{- end}}
+  <input type="search" id="search" placeholder="Suchen (Name, VMID, Node …)" aria-label="Suchen">
+</div>
+
+{{- range $c := $r.Clusters}}
+{{- $cs := $c.Summary}}
+<section class="card">
+  <div class="card-head">
+    <h2>{{if $links}}<a class="link" href="{{$base}}auswertung?cluster={{$c.Name}}">{{$c.Name}}</a>{{else}}{{$c.Name}}{{end}}</h2>
+    <span class="badge {{$cs.State}}"><i aria-hidden="true">{{icon $cs.State}}</i>{{label $cs.State}}</span>
+  </div>
+  <div class="muted">
+    {{$cs.Total}} Gäste · {{$cs.OK}} OK · {{$cs.Warning}} Warnung · {{$cs.Error}} Fehler · {{$cs.Unprotected}} nicht geschützt
+  </div>
+{{- if $cs.Total}}
+  <div class="bar" role="img" aria-label="{{$cs.OK}} OK, {{$cs.Warning}} Warnung, {{$cs.Error}} Fehler, {{$cs.Unprotected}} nicht geschützt">
+{{- range statuses}}{{if count $cs .}}
+    <span class="{{.}}" style="width: {{pct (count $cs .) $cs.Total}}%" title="{{label .}}: {{count $cs .}}"></span>
+{{- end}}{{end}}
+  </div>
+{{- end}}
+{{- if $c.Errors}}
+  <ul class="alert">
+{{- range $c.Errors}}
+    <li>{{.}}</li>
+{{- end}}
+  </ul>
+{{- end}}
+{{- if $c.Guests}}
+  <div class="wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Status</th><th>VMID</th><th>Name</th><th>Typ</th><th>Node</th>
+        <th>Letzte Sicherung</th><th>Alter</th><th>Dauer</th><th>Größe</th><th>Anzahl</th>
+        <th>Nächste</th><th>Verlauf ({{$r.HistoryDays}} Tage)</th><th>Meldung</th>
+      </tr>
+    </thead>
+    <tbody>
+{{- range $c.Guests}}
+      <tr data-status="{{.Status}}">
+        <td><span class="badge {{.Status}}"><i aria-hidden="true">{{icon .Status}}</i>{{label .Status}}</span>
+          {{- if .RunningNow}} <span class="pill">läuft</span>{{end}}</td>
+        <td class="num">{{.VMID}}</td>
+        <td>{{if $links}}<a href="{{$base}}vm?cluster={{$c.Name}}&amp;vmid={{.VMID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if ne .Power "running"}} <span class="pill">{{.Power}}</span>{{end}}</td>
+        <td>{{.Type}}</td>
+        <td>{{.Node}}</td>
+        <td class="nowrap">{{or .LastSuccess "–"}}</td>
+        <td class="num">{{or .Age "–"}}</td>
+        <td class="num">{{or .Duration "–"}}</td>
+        <td class="num">{{or .Size "–"}}</td>
+        <td class="num">{{if .ArchiveCount}}{{.ArchiveCount}}{{else}}–{{end}}</td>
+        <td class="nowrap">{{or .NextRun "–"}}</td>
+        <td class="nowrap"><span class="strip">
+          {{- range .History}}<span class="{{.Result}}" title="{{.Title}}"></span>{{end -}}
+          </span>{{if .SuccessRate}}<span class="rate" title="Tage mit erfolgreicher Sicherung / Tage mit Sicherungslauf">{{.SuccessRate}}</span>{{end}}</td>
+        <td>{{.Reason}}{{if eq .Verification "ok"}} <span class="pill">verifiziert</span>{{end}}</td>
+      </tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- end}}
+{{- if and $c.Trend $c.Guests (gt (len $r.Clusters) 1)}}
+  <details>
+    <summary>Verlauf dieses Clusters</summary>
+{{template "trend" $c.Trend}}
+  </details>
+{{- end}}
+{{- if $c.Jobs}}
+  <details>
+    <summary>Sicherungsjobs ({{len $c.Jobs}})</summary>
+    <div class="wrap">
+    <table>
+      <thead><tr><th>Job</th><th>Aktiv</th><th>Zeitplan</th><th>Auswahl</th><th>Storage</th><th>Nächster Lauf</th><th>Kommentar</th></tr></thead>
+      <tbody>
+{{- range $c.Jobs}}
+        <tr>
+          <td>{{.ID}}</td><td>{{if .Enabled}}ja{{else}}nein{{end}}</td><td>{{.Schedule}}</td>
+          <td>{{.Selection}}</td><td>{{.Storage}}</td><td class="nowrap">{{or .NextRun "–"}}</td><td>{{.Comment}}</td>
+        </tr>
+{{- end}}
+      </tbody>
+    </table>
+    </div>
+  </details>
+{{- end}}
+</section>
+{{- end}}
+{{- end -}}

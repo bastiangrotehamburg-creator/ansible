@@ -35,7 +35,7 @@ roles/
   proxmox_backup_report/       # Sicherungsstatus aller Proxmox-Cluster → HTML/JSON/Mail
   nginx/                      # optional, nicht in site.yml (Port-Konflikt mit Apache)
 tools/
-  proxmox-backup-report/      # dieselbe Proxmox-Übersicht als Go-Programm (Binary/Dienst)
+  proxmox-backup-report/      # Proxmox-Übersicht als Go-Programm: Datenbank, Weboberfläche, Auswertungen
 ```
 
 ## Einrichtung
@@ -200,8 +200,9 @@ proxmox_backup_report_mail_to: [it@example.com]
 proxmox_backup_report_mail_host: smtp.example.com
 ```
 
-Alternativ ohne Ansible als eigenständiges Go-Programm (eine Binärdatei, auch als Dienst mit
-Webserver und `/health`-Endpunkt fürs Monitoring): siehe [`tools/proxmox-backup-report`](tools/proxmox-backup-report/README.md).
+Alternativ ohne Ansible als eigenständiges Go-Programm (eine Binärdatei) – zusätzlich mit Datenbank,
+Weboberfläche (Prüfung „letzte Nacht“, Erfolgsquoten, häufigste Fehler, CSV-Export) und `/health`-Endpunkt
+fürs Monitoring: siehe [`tools/proxmox-backup-report`](tools/proxmox-backup-report/README.md).
 
 **Ausführen (Ansible):**
 

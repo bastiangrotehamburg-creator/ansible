@@ -169,9 +169,33 @@ func TestBuildReport(t *testing.T) {
 	raw, _ := json.Marshal(h)
 	os.WriteFile(cfg.HistoryFile, raw, 0o644)
 
-	r, err := runOnce(context.Background(), cfg, func(*Report) bool { return false })
+	store, err := openDatabase(cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+	defer store.Close()
+	r, err := runOnce(context.Background(), cfg, store, func(*Report) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// zweiter Lauf: keine doppelten Einträge in der Datenbank
+	if _, err := runOnce(context.Background(), cfg, store, func(*Report) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	store.db.QueryRow(`SELECT COUNT(*) FROM runs WHERE source = 'task'`).Scan(&n)
+	if n != 5 { // fakePVE: 100 und 101 je 2 Läufe, 200 ein Lauf (104 läuft noch)
+		t.Errorf("Task-Einträge: %d, erwartet 5", n)
+	}
+	var dup int
+	store.db.QueryRow(`SELECT COUNT(*) FROM (SELECT ref FROM runs GROUP BY cluster, vmid, source, ref HAVING COUNT(*) > 1)`).Scan(&dup)
+	if dup != 0 {
+		t.Errorf("doppelte Einträge: %d", dup)
+	}
+	var imported int
+	store.db.QueryRow(`SELECT COUNT(*) FROM runs WHERE source = 'import'`).Scan(&imported)
+	if imported != 2 {
+		t.Errorf("history.json nicht importiert: %d", imported)
 	}
 	want := map[int]string{100: "ok", 101: "error", 103: "unprotected", 104: "error", 200: "warning", 202: "unprotected"}
 	got := map[int]*Guest{}
@@ -231,8 +255,28 @@ func TestBuildReport(t *testing.T) {
 	}
 }
 
+func newTestServer(t *testing.T) (*server, *Config, *Store) {
+	t.Helper()
+	now := time.Now()
+	srv := fakePVE(t, now)
+	t.Cleanup(srv.Close)
+	cfg := &Config{
+		Clusters:  []ClusterConfig{{Name: "Hamburg", APIURL: srv.URL, APITokenID: "report@pve!t", APITokenSecret: "secret"}},
+		OutputDir: t.TempDir(), TimeoutSeconds: 5,
+	}
+	if err := cfg.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := openDatabase(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return newServer(cfg, store), cfg, store
+}
+
 func TestServerHealth(t *testing.T) {
-	s := &server{}
+	s, _, _ := newTestServer(t)
 	h := s.handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/health", nil))
@@ -253,9 +297,156 @@ func TestServerHealth(t *testing.T) {
 		t.Errorf("Fehler: %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/bericht.html", nil))
 	if rec.Body.String() != "<html>" {
-		t.Errorf("/: %q", rec.Body.String())
+		t.Errorf("/bericht.html: %q", rec.Body.String())
+	}
+}
+
+func TestWebPages(t *testing.T) {
+	s, cfg, store := newTestServer(t)
+	r, out, err := cycle(context.Background(), cfg, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.last, s.out = r, out
+	h := s.handler()
+	for path, want := range map[string]string{
+		"/":                                  "Letzte Nacht",
+		"/auswertung?days=30":                "Erfolgsquote",
+		"/auswertung?days=7&cluster=Hamburg": "fileserver",
+		"/fehler?days=90":                    "No space left on device",
+		"/vm?cluster=Hamburg&vmid=101":       "fileserver",
+		"/export.csv?days=30":                "Erfolgsquote %",
+		"/report.json":                       `"generated"`,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: HTTP %d, enthält %q: %v", path, rec.Code, want, strings.Contains(rec.Body.String(), want))
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/vm?cluster=Hamburg&vmid=4711", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unbekannte VM: %d", rec.Code)
+	}
+	// Nacht: 101 fehlgeschlagen; 104 ohne abgeschlossenen Lauf in der Nacht (läuft noch / älter)
+	nights, err := store.nights(cfg, time.Now(), 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range nights[0].Problems {
+		if p.VMID == 101 && p.Result == "error" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("Nacht: 101 nicht als Fehler erkannt: %+v", nights[0])
+	}
+}
+
+func TestWebAuth(t *testing.T) {
+	s, cfg, _ := newTestServer(t)
+	cfg.Web = WebConfig{Username: "admin", Password: "geheim"}
+	h := s.handler()
+	for _, c := range []struct {
+		path, user, pass string
+		code             int
+	}{
+		{"/fehler", "", "", http.StatusUnauthorized},
+		{"/fehler", "admin", "falsch", http.StatusUnauthorized},
+		{"/fehler", "admin", "geheim", http.StatusOK},
+		{"/health", "", "", http.StatusServiceUnavailable}, // ohne Anmeldung erreichbar
+	} {
+		req := httptest.NewRequest("GET", c.path, nil)
+		if c.user != "" {
+			req.SetBasicAuth(c.user, c.pass)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.code {
+			t.Errorf("%s %s: %d, erwartet %d", c.path, c.user, rec.Code, c.code)
+		}
+	}
+}
+
+func TestSchedule(t *testing.T) {
+	loc := time.UTC
+	// Nacht Freitag 18:00 -> Samstag 18:00 (2026-12-18 ist ein Freitag)
+	start := time.Date(2026, 12, 18, 18, 0, 0, 0, loc)
+	end := start.AddDate(0, 0, 1)
+	cases := []struct {
+		spec      string
+		ok, inWin bool
+	}{
+		{"01:00", true, true},
+		{"daily", true, true},
+		{"mon..fri 01:00", true, false}, // Samstag 01:00 nicht geplant
+		{"sat 02:00", true, true},
+		{"fri 21:00", true, true},
+		{"fri 17:00", true, false},
+		{"mon,wed 01:00", true, false},
+		{"fri..mon 03:00", true, true},
+		{"*-*-* 01:30", true, true},
+		{"*/2:00", true, true},
+		{"weekly", true, false}, // Montag 00:00
+		{"*-*-01 02:00", false, false},
+		{"monthly", false, false},
+	}
+	for _, c := range cases {
+		s, ok := parseSchedule(c.spec)
+		if ok != c.ok {
+			t.Errorf("%q: auswertbar=%v, erwartet %v", c.spec, ok, c.ok)
+			continue
+		}
+		if ok && s.scheduledIn(start, end) != c.inWin {
+			t.Errorf("%q: geplant=%v, erwartet %v", c.spec, !c.inWin, c.inWin)
+		}
+	}
+	if jobSchedule(obj{"starttime": "02:00", "dow": "sat"}) != "sat 02:00" {
+		t.Error("alter Job mit dow/starttime")
+	}
+}
+
+func TestEvaluateNight(t *testing.T) {
+	loc := time.UTC
+	start := time.Date(2026, 12, 18, 18, 0, 0, 0, loc) // Fr 18:00
+	end := start.AddDate(0, 0, 1)
+	at := func(h int) int64 { return start.Add(time.Duration(h) * time.Hour).Unix() }
+	g := func(id int, sched ...string) GuestRow {
+		return GuestRow{Cluster: "C", VMID: id, Protected: true, Schedules: sched, FirstSeen: 0, LastSeen: end.Unix()}
+	}
+	guests := []GuestRow{
+		g(1, "01:00"), g(2, "01:00"), g(3, "01:00"), g(4, "mon..fri 01:00"), g(5, "monthly"),
+		{Cluster: "C", VMID: 6, Protected: false, LastSeen: end.Unix()},
+	}
+	runs := []RunRow{
+		{Cluster: "C", VMID: 1, StartedAt: at(7), Result: "ok", Source: "task"},
+		{Cluster: "C", VMID: 2, StartedAt: at(7), Result: "error", Source: "task", Message: "kaputt"},
+		{Cluster: "C", VMID: 2, StartedAt: at(8), Result: "ok", Source: "storage"}, // Task hat Vorrang
+	}
+	n := evaluateNight(guests, runs, start, end, end.Add(time.Hour))
+	if n.OK != 1 || n.Error != 1 || n.Missing != 1 || n.NotScheduled != 1 || n.Unknown != 1 || n.State != "error" {
+		t.Errorf("Nacht: %+v", n)
+	}
+	if n.Saved() != 1 || n.Expected() != 3 {
+		t.Errorf("gesichert %d/%d", n.Saved(), n.Expected())
+	}
+	// vor dem geplanten Zeitpunkt (Fr 20:00) ist VM 3 noch nicht "nicht gelaufen"
+	n = evaluateNight(guests, nil, start, end, start.Add(2*time.Hour))
+	if n.Missing != 0 {
+		t.Errorf("laufende Nacht: %+v", n)
+	}
+}
+
+func TestParseSizeDuration(t *testing.T) {
+	if parseSize("32.00 GiB") != 32<<30 || parseSize("652MB") != 652e6 || parseSize("x") != 0 {
+		t.Error("parseSize")
+	}
+	if parseDuration("01:02:03") != 3723 || fmtDuration(3723) != "01:02:03" {
+		t.Error("Dauer")
 	}
 }
 
@@ -270,5 +461,13 @@ func TestConfigUnknownField(t *testing.T) {
 	cfg, err := loadConfig(p)
 	if err != nil || cfg.Clusters[0].APITokenSecret != "geheim" || cfg.Mail.Password != "a$b" {
 		t.Errorf("Umgebungsvariablen: %v %+v", err, cfg)
+	}
+}
+
+func TestNightMarkRunning(t *testing.T) {
+	n := Night{Missing: 1, Problems: []NightGuest{{Cluster: "C", VMID: 7, Result: "missing"}}}
+	n.markRunning(map[string]bool{"C|7": true})
+	if n.Missing != 0 || n.Running != 1 || len(n.Problems) != 0 || n.State != "ok" {
+		t.Errorf("%+v", n)
 	}
 }

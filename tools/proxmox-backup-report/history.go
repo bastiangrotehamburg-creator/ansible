@@ -79,6 +79,24 @@ func loadHistory(path string) (*History, error) {
 	return h, nil
 }
 
+// add trägt ein Ereignis ein: pro Tag gilt der letzte Task-Lauf; eine Backup-Datei zählt nur
+// für Tage ohne Task-Ergebnis (z. B. wenn das Task-Log gelöscht ist).
+func (g *HistoryGuest) add(ev event, loc *time.Location) {
+	day := time.Unix(ev.ts, 0).In(loc).Format("2006-01-02")
+	if cur := g.Days[day]; cur != nil {
+		curIsTask := cur.Source == "" || cur.Source == "task"
+		newIsTask := ev.source == "task"
+		if curIsTask && !newIsTask {
+			return
+		}
+		if curIsTask == newIsTask && ev.ts < cur.TS {
+			return
+		}
+	}
+	g.Days[day] = &HistoryEntry{TS: ev.ts, Result: ev.result, Message: truncate(ev.message, 300),
+		Duration: ev.duration, Source: ev.source}
+}
+
 func historyKey(cluster string, vmid int) string { return fmt.Sprintf("%s|%d", cluster, vmid) }
 
 func truncate(s string, n int) string {
@@ -105,19 +123,7 @@ func (h *History) merge(clusters []*Cluster, loc *time.Location, retentionDays i
 			}
 			entry.Cluster, entry.VMID, entry.Name = c.Name, g.VMID, g.Name
 			for _, ev := range g.events {
-				day := time.Unix(ev.ts, 0).In(loc).Format("2006-01-02")
-				if cur := entry.Days[day]; cur != nil {
-					curIsTask := cur.Source == "" || cur.Source == "task"
-					newIsTask := ev.source == "task"
-					if curIsTask && !newIsTask {
-						continue
-					}
-					if curIsTask == newIsTask && ev.ts < cur.TS {
-						continue
-					}
-				}
-				entry.Days[day] = &HistoryEntry{TS: ev.ts, Result: ev.result, Message: truncate(ev.message, 300),
-					Duration: ev.duration, Source: ev.source}
+				entry.add(ev, loc)
 			}
 		}
 	}

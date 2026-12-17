@@ -1,0 +1,50 @@
+{{- define "content" -}}
+{{- $p := . -}}
+{{- with .Data -}}
+{{template "filters" $p}}
+<section class="tiles">
+  <div class="tile error"><div class="badge error"><i aria-hidden="true">{{icon "error"}}</i>Fehlgeschlagen</div><div class="num">{{.Errors}}</div></div>
+  <div class="tile warning"><div class="badge warning"><i aria-hidden="true">{{icon "warning"}}</i>Mit Warnungen</div><div class="num">{{.Warnings}}</div></div>
+</section>
+{{- if .Top}}
+<section class="card">
+  <h2>Häufigste Fehlerursachen</h2>
+  <div class="wrap">
+  <table>
+    <thead><tr><th>Anzahl</th><th>Gäste</th><th>Zuletzt</th><th>Meldung</th></tr></thead>
+    <tbody>
+{{- range .Top}}
+      <tr><td class="num">{{.Count}}</td><td class="num">{{.VMs}}</td><td class="nowrap">{{ts .LastTS}}</td><td>{{.Message}}</td></tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{- end}}
+<section class="card">
+  <h2>Fehlgeschlagene Läufe und Warnungen – {{$p.Days}} Tage{{if $p.Cluster}} · {{$p.Cluster}}{{end}}</h2>
+{{- if .Truncated}}<p class="notice">Nur die neuesten 2000 Einträge werden angezeigt.</p>{{end}}
+{{- if .Runs}}
+  <div class="wrap">
+  <table class="sortable">
+    <thead><tr><th data-sort="num">Zeit</th><th data-sort="text">Ergebnis</th><th data-sort="text">Cluster</th><th data-sort="num">VMID</th><th data-sort="text">Name</th><th data-sort="text">Meldung</th></tr></thead>
+    <tbody>
+{{- range .Runs}}
+      <tr>
+        <td class="nowrap" data-v="{{.StartedAt}}">{{ts .StartedAt}}</td>
+        <td><span class="badge {{.Result}}"><i aria-hidden="true">{{icon .Result}}</i>{{hlabel .Result}}</span></td>
+        <td>{{.Cluster}}</td>
+        <td class="num">{{.VMID}}</td>
+        <td><a href="/vm?cluster={{.Cluster}}&amp;vmid={{.VMID}}&amp;days={{$p.Days}}">{{or .Name "–"}}</a></td>
+        <td>{{or .Message "–"}}</td>
+      </tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- else}}
+  <p>Keine fehlgeschlagenen Läufe und keine Warnungen im Zeitraum.</p>
+{{- end}}
+</section>
+{{- end -}}
+{{- end -}}

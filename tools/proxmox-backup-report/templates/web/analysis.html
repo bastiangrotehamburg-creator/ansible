@@ -1,0 +1,88 @@
+{{- define "content" -}}
+{{- $p := . -}}
+{{- with .Data -}}
+{{template "filters" $p}}
+<section class="tiles">
+  <div class="tile ok"><div class="muted">Erfolgsquote</div><div class="num">{{.Total.RateText}}</div></div>
+  <div class="tile"><div class="muted">Sicherungstage</div><div class="num">{{.Total.Days}}</div></div>
+  <div class="tile error"><div class="badge error"><i aria-hidden="true">{{icon "error"}}</i>Fehlgeschlagen</div><div class="num">{{.Total.Error}}</div></div>
+  <div class="tile warning"><div class="badge warning"><i aria-hidden="true">{{icon "warning"}}</i>Mit Warnungen</div><div class="num">{{.Total.Warning}}</div></div>
+  <div class="tile"><div class="muted">Gäste</div><div class="num">{{.Total.VMs}}</div></div>
+  <div class="tile"><div class="muted">Ø Dauer pro Lauf</div><div class="num">{{or (dur .AvgDurationS) "–"}}</div></div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Verlauf – {{.Days}} Tage{{if .Cluster}} · {{.Cluster}}{{end}}</h2>
+    <span class="muted">{{ts .From.Unix}} bis heute · Gäste mit Sicherungsjob, letzter Lauf je Tag</span></div>
+{{template "trend" .Trend}}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Nächte</h2><span class="muted">letzte {{len .Nights}} · Fenster ab {{ts (index .Nights 0).Start.Unix}}</span></div>
+  <div class="wrap">
+  <table>
+    <thead><tr><th>Nacht</th><th>Ergebnis</th><th>Gesichert</th><th>Fehlgeschlagen</th><th>Nicht gelaufen</th><th>Warnungen</th><th>Nicht geplant</th></tr></thead>
+    <tbody>
+{{- range .Nights}}
+      <tr>
+        <td class="nowrap">{{.Label}}{{if not .Complete}} <span class="pill">läuft</span>{{end}}</td>
+        <td>{{if .Expected}}{{template "nbadge" .State}}{{else}}<span class="muted">nichts erwartet</span>{{end}}</td>
+        <td class="num">{{.Saved}} / {{.Expected}}</td>
+        <td class="num">{{.Error}}</td><td class="num">{{.Missing}}</td><td class="num">{{.Warning}}</td><td class="num">{{.NotScheduled}}</td>
+      </tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+{{- if gt (len .Clusters) 1}}
+<section class="card">
+  <h2>Cluster</h2>
+  <div class="wrap">
+  <table class="sortable">
+    <thead><tr><th data-sort="text">Cluster</th><th data-sort="num">Gäste</th><th data-sort="num">Sicherungstage</th><th data-sort="num">OK</th><th data-sort="num">Warnung</th><th data-sort="num">Fehler</th><th data-sort="num">Erfolgsquote</th></tr></thead>
+    <tbody>
+{{- range .Clusters}}
+      <tr><td><a href="?days={{$p.Days}}&amp;cluster={{.Name}}">{{.Name}}</a></td><td class="num">{{.VMs}}</td><td class="num">{{.Days}}</td>
+        <td class="num">{{.OK}}</td><td class="num">{{.Warning}}</td><td class="num">{{.Error}}</td><td class="num">{{.RateText}}</td></tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{- end}}
+
+<section class="card">
+  <div class="card-head"><h2>Gäste</h2>
+    <a class="btn" href="/export.csv?days={{.Days}}{{if .Cluster}}&amp;cluster={{.Cluster}}{{end}}">CSV-Export</a></div>
+  <p class="muted">Sortiert nach Erfolgsquote (schlechteste zuerst). Spaltenkopf anklicken zum Sortieren.</p>
+  <div class="wrap">
+  <table class="sortable">
+    <thead><tr>
+      <th data-sort="text">Cluster</th><th data-sort="num">VMID</th><th data-sort="text">Name</th><th data-sort="text">Aktuell</th>
+      <th data-sort="num">Tage</th><th data-sort="num">OK</th><th data-sort="num">Warnung</th><th data-sort="num">Fehler</th>
+      <th data-sort="num">Quote</th><th data-sort="num">Ø Dauer</th><th data-sort="num">Ø Größe</th>
+      <th>Verlauf</th><th data-sort="num">Letzter Fehler</th>
+    </tr></thead>
+    <tbody>
+{{- range .VMs}}
+      <tr>
+        <td>{{.Cluster}}</td>
+        <td class="num">{{.VMID}}</td>
+        <td><a href="/vm?cluster={{.Cluster}}&amp;vmid={{.VMID}}&amp;days={{$p.Days}}">{{.Name}}</a></td>
+        <td><span class="badge {{.Status}}"><i aria-hidden="true">{{icon .Status}}</i>{{label .Status}}</span></td>
+        <td class="num">{{.Days}}</td><td class="num">{{.OK}}</td><td class="num">{{.Warning}}</td><td class="num">{{.Error}}</td>
+        <td class="num" data-v="{{if .Days}}{{.Rate}}{{else}}999{{end}}">{{.RateText}}</td>
+        <td class="num" data-v="{{.AvgDurationS}}">{{or (dur .AvgDurationS) "–"}}</td>
+        <td class="num" data-v="{{.AvgSizeBytes}}">{{or (bytes .AvgSizeBytes) "–"}}</td>
+        <td class="nowrap"><span class="strip">{{range .History}}<span class="{{.Result}}" title="{{.Title}}"></span>{{end}}</span></td>
+        <td data-v="{{.LastErrorTS}}">{{if .LastErrorTS}}<span class="nowrap">{{ts .LastErrorTS}}</span><br><span class="muted">{{.LastError}}</span>{{else}}–{{end}}</td>
+      </tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{- end -}}
+{{- end -}}

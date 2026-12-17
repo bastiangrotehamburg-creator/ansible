@@ -22,11 +22,15 @@ var (
 
 // event ist ein Sicherungsergebnis für den Verlauf (aus Task-Log oder Backup-Datei).
 type event struct {
-	ts       int64
-	result   string
-	message  string
-	duration string
-	source   string // task | storage
+	ts           int64
+	result       string
+	message      string
+	duration     string
+	source       string // task | storage
+	ref          string // UPID bzw. volid – eindeutig pro Gast und Quelle
+	sizeBytes    int64
+	storage      string
+	verification string
 }
 
 type HistoryCell struct {
@@ -61,7 +65,10 @@ type Guest struct {
 	History       []HistoryCell `json:"history"`
 	SuccessRate   string        `json:"success_rate"`
 
-	events []event
+	events     []event
+	protected  bool
+	limitHours int
+	schedules  []string // Zeitpläne der aktiven Jobs, die den Gast sichern
 }
 
 type JobInfo struct {
@@ -213,6 +220,49 @@ func fmtAge(seconds int64) string {
 	return fmt.Sprintf("%d Tage", h/24)
 }
 
+var reSizeParts = regexp.MustCompile(`^([\d.]+) ?([KMGTP]?)(i?)B$`)
+
+// parseSize wandelt "32.00 GiB" / "652MB" aus dem Task-Log in Bytes.
+func parseSize(s string) int64 {
+	m := reSizeParts.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0
+	}
+	f, _ := strconv.ParseFloat(m[1], 64)
+	base := 1000.0
+	if m[3] == "i" {
+		base = 1024
+	}
+	for i := 0; i < strings.Index("KMGTP", m[2])+1 && m[2] != ""; i++ {
+		f *= base
+	}
+	return int64(f)
+}
+
+// parseDuration wandelt "00:02:01" in Sekunden.
+func parseDuration(s string) int64 {
+	parts := strings.Split(strings.TrimSpace(s), ":")
+	if len(parts) != 3 {
+		return 0
+	}
+	var total int64
+	for _, p := range parts {
+		n, err := strconv.ParseInt(p, 10, 64)
+		if err != nil {
+			return 0
+		}
+		total = total*60 + n
+	}
+	return total
+}
+
+func fmtDuration(sec int64) string {
+	if sec <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec/60%60, sec%60)
+}
+
 func fmtBytes(n int64) string {
 	if n <= 0 {
 		return ""
@@ -285,10 +335,7 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 		errorf("Sicherungsjobs nicht lesbar: %v", err)
 	}
 	for _, j := range jobs {
-		schedule := j.str("schedule")
-		if schedule == "" {
-			schedule = j.str("starttime")
-		}
+		schedule := jobSchedule(j)
 		selection := j.str("vmid")
 		if j.str("all") == "1" {
 			selection = "alle"
@@ -365,7 +412,8 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 						lastOK[vmid] = start
 					}
 				}
-				events[vmid] = append(events[vmid], event{start, result, msg, res.duration, "task"})
+				events[vmid] = append(events[vmid], event{ts: start, result: result, message: msg,
+					duration: res.duration, source: "task", ref: upid, sizeBytes: parseSize(res.size)})
 				if r, ok := lastRun[vmid]; !ok || start > r.time {
 					lastRun[vmid] = &run{start, result, msg, res.duration, res.size, upid}
 				}
@@ -426,8 +474,10 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 					a.verification = item.sub("verification").str("state")
 				}
 				if ctime > 0 {
-					events[vmid] = append(events[vmid], event{ctime, "ok",
-						fmt.Sprintf("Backup auf %s (%s)", sid, fmtBytes(item.num("size"))), "", "storage"})
+					events[vmid] = append(events[vmid], event{ts: ctime, result: "ok",
+						message: fmt.Sprintf("Backup auf %s (%s)", sid, fmtBytes(item.num("size"))), source: "storage",
+						ref: item.str("volid"), sizeBytes: item.num("size"), storage: sid,
+						verification: item.sub("verification").str("state")})
 				}
 			}
 		}
@@ -541,7 +591,10 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 			LastSuccess: c.fmtTS(newestOK), LastSuccessTS: newestOK,
 			ArchiveCount: a.count, Storage: a.storageID, Verification: a.verification,
 			NextRun: c.fmtTS(nextRun), Jobs: strings.Join(jobIDs, ", "), Size: fmtBytes(a.size),
-			events: events[vmid],
+			events: events[vmid], protected: protected, limitHours: limit,
+		}
+		for _, j := range enabledJobs {
+			g.schedules = append(g.schedules, jobSchedule(j))
 		}
 		if len(reasons) > 0 {
 			g.Reason = strings.Join(reasons, "; ")

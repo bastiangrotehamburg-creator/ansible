@@ -6,15 +6,13 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
-	"html/template"
-	"math"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 )
 
-//go:embed templates/report.html
+//go:embed templates
 var templateFS embed.FS
 
 type Summary struct {
@@ -62,8 +60,9 @@ func summarize(guests []*Guest, errors int) Summary {
 	return s
 }
 
-// buildReport fragt alle Cluster parallel ab und führt sie mit dem Verlauf zusammen.
-func buildReport(ctx context.Context, cfg *Config, hist *History) *Report {
+// buildReport fragt alle Cluster parallel ab, speichert das Ergebnis in der Datenbank und
+// berechnet den Verlauf aus allen gespeicherten Läufen.
+func buildReport(ctx context.Context, cfg *Config, store *Store) (*Report, *History, error) {
 	now := time.Now().In(cfg.location)
 	col := &collector{cfg: cfg, now: now}
 	clusters := make([]*Cluster, len(cfg.Clusters))
@@ -77,6 +76,16 @@ func buildReport(ctx context.Context, cfg *Config, hist *History) *Report {
 	}
 	wg.Wait()
 
+	if err := store.saveCycle(clusters, now); err != nil {
+		return nil, nil, fmt.Errorf("Datenbank speichern: %w", err)
+	}
+	if err := store.prune(cfg.DatabaseRetentionDays, now); err != nil {
+		return nil, nil, fmt.Errorf("Datenbank aufräumen: %w", err)
+	}
+	hist, err := store.historySince(now.AddDate(0, 0, -cfg.HistoryRetentionDays).Unix())
+	if err != nil {
+		return nil, nil, fmt.Errorf("Verlauf lesen: %w", err)
+	}
 	hist.merge(clusters, cfg.location, cfg.HistoryRetentionDays, now)
 	trend := hist.apply(clusters, cfg.HistoryDays, now)
 
@@ -91,46 +100,8 @@ func buildReport(ctx context.Context, cfg *Config, hist *History) *Report {
 	return &Report{
 		Generated: now.Format("02.01.2006 15:04"), GeneratedTS: now.Unix(), MaxAgeHours: cfg.MaxAgeHours,
 		Summary: summarize(all, errs), HistoryDays: cfg.HistoryDays, Trend: trend, Clusters: clusters,
-	}
+	}, hist, nil
 }
-
-var (
-	labels = map[string]string{"ok": "OK", "warning": "Warnung", "error": "Fehler", "unprotected": "Nicht geschützt"}
-	icons  = map[string]template.HTML{"ok": "&#10004;", "warning": "!", "error": "&#10006;", "unprotected": "&#8211;"}
-)
-
-var reportTemplate = template.Must(template.New("report.html").Funcs(template.FuncMap{
-	"label":    func(s string) string { return labels[s] },
-	"icon":     func(s string) template.HTML { return icons[s] },
-	"hlabel":   func(s string) string { return resultLabel[s] },
-	"statuses": func() []string { return []string{"ok", "warning", "error", "unprotected"} },
-	"results":  func() []string { return []string{"ok", "warning", "error", "none"} },
-	"count": func(s Summary, key string) int {
-		return map[string]int{"ok": s.OK, "warning": s.Warning, "error": s.Error, "unprotected": s.Unprotected}[key]
-	},
-	"pct": func(part, total int) string {
-		if total == 0 {
-			return "0"
-		}
-		return fmt.Sprintf("%.2f", float64(part)*100/float64(total))
-	},
-	"segments": trendSegments,
-	"showLabel": func(trend []TrendDay, i int) bool {
-		step := int(math.Ceil(float64(len(trend)) / 14))
-		return (len(trend)-1-i)%step == 0
-	},
-	"reverse": func(t []TrendDay) []TrendDay {
-		out := make([]TrendDay, len(t))
-		for i := range t {
-			out[len(t)-1-i] = t[i]
-		}
-		return out
-	},
-	"dayTitle": func(d TrendDay) string {
-		return fmt.Sprintf("%s\nErfolgreich: %d\nMit Warnungen: %d\nFehlgeschlagen: %d\nKeine Sicherung: %d",
-			d.Label, d.OK, d.Warning, d.Error, d.None)
-	},
-}).ParseFS(templateFS, "templates/report.html"))
 
 type segment struct {
 	Class  string

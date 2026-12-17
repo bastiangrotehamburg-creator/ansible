@@ -1,0 +1,60 @@
+{{- define "layout" -}}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{- if .Running}}<meta http-equiv="refresh" content="5">{{end}}
+<title>{{.Title}} – Proxmox-Datensicherungen</title>
+<style>{{css}}</style>
+</head>
+<body>
+<header>
+  <h1>Proxmox-Datensicherungen</h1>
+  <span class="muted">{{if .Generated}}Stand {{.Generated}}{{else}}noch keine Abfrage{{end}}</span>
+</header>
+<nav class="top">
+  <a href="/" {{if eq .Active "dashboard"}}class="active"{{end}}>Übersicht</a>
+  <a href="/auswertung" {{if eq .Active "analysis"}}class="active"{{end}}>Auswertung</a>
+  <a href="/fehler" {{if eq .Active "failures"}}class="active"{{end}}>Fehler</a>
+  <span class="spacer"></span>
+  <a href="/bericht.html" title="Statischer Bericht wie in der E-Mail">Bericht</a>
+  <a href="/report.json">JSON</a>
+  <form method="post" action="/aktualisieren">
+    <button class="btn" type="submit" {{if .Running}}disabled{{end}}>{{if .Running}}Abfrage läuft …{{else}}Jetzt abfragen{{end}}</button>
+  </form>
+</nav>
+{{- if .LastError}}
+<div class="alert"><b>Letzte Abfrage fehlgeschlagen:</b> {{.LastError}}</div>
+{{- end}}
+{{template "content" .}}
+<div id="tip" role="tooltip"></div>
+<script>{{js}}</script>
+</body>
+</html>
+{{- end -}}
+
+{{- define "filters" -}}
+{{- $p := . -}}
+<div class="controls">
+{{- range .DaysList}}
+  <a class="btn {{if eq . $p.Days}}active{{end}}" href="?days={{.}}{{if $p.Cluster}}&amp;cluster={{$p.Cluster}}{{end}}">{{.}} Tage</a>
+{{- end}}
+{{- if gt (len .Clusters) 1}}
+  <form method="get">
+    <input type="hidden" name="days" value="{{.Days}}">
+    <select class="btn" name="cluster" aria-label="Cluster">
+      <option value="">Alle Cluster</option>
+{{- range .Clusters}}
+      <option value="{{.}}" {{if eq . $p.Cluster}}selected{{end}}>{{.}}</option>
+{{- end}}
+    </select>
+    <button class="btn" type="submit">Anzeigen</button>
+  </form>
+{{- end}}
+</div>
+{{- end -}}
+
+{{- define "nbadge" -}}
+<span class="badge {{.}}"><i aria-hidden="true">{{icon .}}</i>{{nlabel .}}</span>
+{{- end -}}

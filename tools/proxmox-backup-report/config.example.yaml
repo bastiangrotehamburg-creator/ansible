@@ -26,7 +26,18 @@ include_stopped: true
 check_storage: true        # Backup-Dateien (auch PBS): Größe, Anzahl, Verifizierung
 timeout_seconds: 30
 
-output_dir: /var/lib/proxmox-backup-report   # index.html, report.json, history.json
+output_dir: /var/lib/proxmox-backup-report   # index.html, report.json, history.json, backups.db
+
+# Datenbank (SQLite): alle Läufe und Backups für Weboberfläche und Auswertungen.
+# Eine vorhandene history.json (auch aus der Ansible-Rolle) wird beim ersten Start übernommen.
+# database: /var/lib/proxmox-backup-report/backups.db   # Standard: <output_dir>/backups.db
+database_retention_days: 730   # so lange bleiben Läufe gespeichert
+night_start: "18:00"           # "Letzte Nacht" = gestern 18:00 bis heute 18:00
+
+# Anmeldung an der Weboberfläche (leer = ohne Anmeldung; /health bleibt immer offen)
+web:
+  username: admin
+  password: ${WEB_PASSWORD}
 # history_file: /var/lib/proxmox-backup-report/history.json
 history_days: 14           # Tage in Tagesleiste und Trend
 history_retention_days: 90 # so lange bleibt der Verlauf gespeichert

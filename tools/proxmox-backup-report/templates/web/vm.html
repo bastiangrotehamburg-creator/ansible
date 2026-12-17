@@ -1,0 +1,71 @@
+{{- define "content" -}}
+{{- $p := . -}}
+{{- with .Data -}}
+{{- $g := .Guest -}}
+<div class="controls">
+{{- range $p.DaysList}}
+  <a class="btn {{if eq . $p.Days}}active{{end}}" href="?cluster={{$g.Cluster}}&amp;vmid={{$g.VMID}}&amp;days={{.}}">{{.}} Tage</a>
+{{- end}}
+</div>
+<section class="card">
+  <div class="card-head">
+    <h2>{{$g.VMID}} · {{$g.Name}} <span class="muted">({{$g.Type}} auf {{$g.Node}}, {{$g.Cluster}})</span></h2>
+    <span class="badge {{$g.Status}}"><i aria-hidden="true">{{icon $g.Status}}</i>{{label $g.Status}}</span>
+  </div>
+  <p>{{$g.Reason}}</p>
+{{- with .Current}}
+  <p class="muted">Letzte erfolgreiche Sicherung: {{or .LastSuccess "–"}}{{if .Age}} (vor {{.Age}}){{end}} · Nächste: {{or .NextRun "–"}} · Jobs: {{or .Jobs "–"}}
+    {{- if .Verification}} · Verifizierung: {{.Verification}}{{end}}</p>
+{{- end}}
+  <div class="kv" style="margin-top: 12px">
+    <div><span class="muted">Erfolgsquote ({{$p.Days}} Tage)</span><span class="v">{{.Stat.RateText}}</span></div>
+    <div><span class="muted">Tage mit Lauf</span><span class="v">{{.Stat.Days}}</span></div>
+    <div><span class="muted">OK / Warnung / Fehler</span><span class="v">{{.Stat.OK}} / {{.Stat.Warning}} / {{.Stat.Error}}</span></div>
+    <div><span class="muted">Ø Dauer</span><span class="v">{{or (dur .Stat.AvgDurationS) "–"}}</span></div>
+    <div><span class="muted">Ø Größe</span><span class="v">{{or (bytes .Stat.AvgSizeBytes) "–"}}</span></div>
+    <div><span class="muted">Erfasst seit</span><span class="v">{{ts $g.FirstSeen}}</span></div>
+  </div>
+  <div style="margin-top: 14px"><span class="muted">Verlauf (bis 90 Tage)</span><br>
+    <span class="strip wide">{{range .Stat.History}}<span class="{{.Result}}" title="{{.Title}}"></span>{{end}}</span></div>
+</section>
+{{- if .Durations}}
+<section class="card">
+  <div class="card-head"><h2>Dauer der Sicherungen</h2><span class="muted">letzte {{len .Durations}} Läufe</span></div>
+  <div class="legend">
+{{- range results}}{{if ne . "none"}}<span><i class="{{.}}"></i>{{hlabel .}}</span>{{end}}{{end}}
+  </div>
+  <div class="chart{{if gt (len .Durations) 45}} dense{{end}}" role="img" aria-label="Dauer der letzten Sicherungen">
+{{- range .Durations}}
+    <div class="col" title="{{.Label}}"><span class="{{.Result}}" style="height: {{.Height}}%"></span></div>
+{{- end}}
+  </div>
+</section>
+{{- end}}
+<section class="card">
+  <h2>Läufe und Backups – {{$p.Days}} Tage</h2>
+{{- if .Runs}}
+  <div class="wrap">
+  <table class="sortable">
+    <thead><tr><th data-sort="num">Zeit</th><th data-sort="text">Ergebnis</th><th data-sort="text">Quelle</th><th data-sort="num">Dauer</th><th data-sort="num">Größe</th><th data-sort="text">Storage</th><th data-sort="text">Verifizierung</th><th data-sort="text">Meldung</th></tr></thead>
+    <tbody>
+{{- range .Runs}}
+      <tr>
+        <td class="nowrap" data-v="{{.StartedAt}}">{{ts .StartedAt}}</td>
+        <td><span class="badge {{.Result}}"><i aria-hidden="true">{{icon .Result}}</i>{{hlabel .Result}}</span></td>
+        <td>{{if eq .Source "task"}}Task{{else if eq .Source "storage"}}Backup-Datei{{else}}Import{{end}}</td>
+        <td class="num" data-v="{{.DurationS}}">{{or (dur .DurationS) "–"}}</td>
+        <td class="num" data-v="{{.SizeBytes}}">{{or (bytes .SizeBytes) "–"}}</td>
+        <td>{{or .Storage "–"}}</td>
+        <td>{{or .Verification "–"}}</td>
+        <td>{{if ne .Source "storage"}}{{or .Message "–"}}{{else}}–{{end}}</td>
+      </tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- else}}
+  <p>Keine Läufe im Zeitraum gespeichert.</p>
+{{- end}}
+</section>
+{{- end -}}
+{{- end -}}

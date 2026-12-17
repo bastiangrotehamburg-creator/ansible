@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,7 +56,20 @@ type Config struct {
 	FailOnError          bool            `yaml:"fail_on_error"`
 	Mail                 MailConfig      `yaml:"mail"`
 
-	location *time.Location
+	// Datenbank (SQLite) und Weboberfläche
+	Database              string    `yaml:"database"`
+	DatabaseRetentionDays int       `yaml:"database_retention_days"`
+	NightStart            string    `yaml:"night_start"` // Beginn der "Nacht" für die Nacht-Prüfung, z. B. 18:00
+	Web                   WebConfig `yaml:"web"`
+
+	location               *time.Location
+	nightHour, nightMinute int
+}
+
+// WebConfig: Anmeldung an der Weboberfläche (HTTP Basic Auth). Leer = ohne Anmeldung.
+type WebConfig struct {
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
 }
 
 func boolDefault(v *bool, def bool) bool {
@@ -118,6 +132,25 @@ func (c *Config) normalize() error {
 	}
 	if c.HistoryFile == "" {
 		c.HistoryFile = filepath.Join(c.OutputDir, "history.json")
+	}
+	if c.Database == "" {
+		c.Database = filepath.Join(c.OutputDir, "backups.db")
+	}
+	setInt(&c.DatabaseRetentionDays, 730)
+	if c.NightStart == "" {
+		c.NightStart = "18:00"
+	}
+	m := reSimpleTime.FindStringSubmatch(c.NightStart)
+	if m == nil {
+		return fmt.Errorf("night_start: %q ist keine Uhrzeit (HH:MM)", c.NightStart)
+	}
+	c.nightHour, _ = strconv.Atoi(m[1])
+	c.nightMinute, _ = strconv.Atoi(m[2])
+	if c.nightHour > 23 || c.nightMinute > 59 {
+		return fmt.Errorf("night_start: %q ist keine Uhrzeit (HH:MM)", c.NightStart)
+	}
+	if (c.Web.Username == "") != (c.Web.Password == "") {
+		return fmt.Errorf("web: username und password nur zusammen setzen")
 	}
 	if c.Mail.Port == 0 {
 		c.Mail.Port = 25

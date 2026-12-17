@@ -1,0 +1,62 @@
+{{- define "content" -}}
+{{- with .Data -}}
+{{- $n := .Night -}}
+<section class="card">
+  <div class="night">
+    <div>
+      <h2>Letzte Nacht</h2>
+      <div class="muted">{{$n.Label}} · {{ts $n.Start.Unix}} – {{ts $n.End.Unix}}{{if not $n.Complete}} (läuft noch){{end}}</div>
+      <p class="badge {{$n.State}}" style="margin: 12px 0 4px"><i aria-hidden="true">{{icon $n.State}}</i>
+        {{- if eq $n.Expected 0}}Keine Sicherung erwartet
+        {{- else if eq $n.State "ok"}}Alle Sicherungen gelaufen
+        {{- else if eq $n.State "warning"}}Alle gelaufen, mit Warnungen
+        {{- else}}Nicht alle Sicherungen erfolgreich{{end}}</p>
+      <div class="big">{{$n.Saved}} / {{$n.Expected}}</div>
+      <div class="muted">gesichert</div>
+      <p class="muted">{{$n.Error}} fehlgeschlagen · {{$n.Missing}} nicht gelaufen · {{$n.Warning}} mit Warnungen
+        {{- if $n.Running}} · {{$n.Running}} läuft gerade{{end}}
+        {{- if $n.NotScheduled}} · {{$n.NotScheduled}} nicht geplant{{end}}
+        {{- if $n.Unknown}} · {{$n.Unknown}} ohne Lauf (Zeitplan nicht auswertbar){{end}}</p>
+      <div class="muted" style="margin-top: 10px">Letzte 7 Nächte</div>
+      <table style="margin-top: 4px">
+        <tbody>
+{{- range .Nights}}
+          <tr><td class="nowrap">{{.Label}}</td><td>{{if .Expected}}{{template "nbadge" .State}}{{else}}<span class="muted">nichts erwartet</span>{{end}}</td><td class="num">{{.Saved}}/{{.Expected}}</td></tr>
+{{- end}}
+        </tbody>
+      </table>
+    </div>
+    <div>
+{{- if $n.Problems}}
+      <div class="wrap">
+      <table>
+        <thead><tr><th>Ergebnis</th><th>Cluster</th><th>VMID</th><th>Name</th><th>Zeit</th><th>Meldung</th></tr></thead>
+        <tbody>
+{{- range $n.Problems}}
+          <tr>
+            <td>{{template "nbadge" .Result}}</td>
+            <td>{{.Cluster}}</td>
+            <td class="num">{{.VMID}}</td>
+            <td><a href="/vm?cluster={{.Cluster}}&amp;vmid={{.VMID}}">{{.Name}}</a></td>
+            <td class="nowrap">{{or (ts .TS) "–"}}</td>
+            <td>{{if .Message}}{{.Message}}{{else if eq .Result "missing"}}Laut Zeitplan fällig, aber kein Lauf gefunden{{end}}</td>
+          </tr>
+{{- end}}
+        </tbody>
+      </table>
+      </div>
+{{- else if $n.Expected}}
+      <p>Alle {{$n.Expected}} erwarteten Sicherungen dieser Nacht sind erfolgreich gelaufen.</p>
+{{- end}}
+      <p class="muted" style="font-size: 12px">Bewertet werden geschützte Gäste: Ergebnis des Laufs im Fenster; ohne Lauf
+        „nicht gelaufen“, wenn ein aktiver Job laut Zeitplan fällig war.</p>
+    </div>
+  </div>
+</section>
+{{- if .Report}}
+{{template "overview" (dict "R" .Report "Links" true "Base" "/")}}
+{{- else}}
+<section class="card"><p>Die erste Abfrage läuft – die Seite aktualisiert sich gleich.</p></section>
+{{- end}}
+{{- end -}}
+{{- end -}}
