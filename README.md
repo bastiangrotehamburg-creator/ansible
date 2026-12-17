@@ -21,7 +21,6 @@ playbooks/
   kubernetes_install.yml      # Kubernetes-Cluster mit kubeadm installieren
   kubernetes_update.yml       # Kubernetes Rolling Upgrade (Node für Node)
   update.yml                  # System-Updates (apt) für alle Nicht-K8s-Hosts, Reboot bei Bedarf
-  proxmox_backup_report.yml   # Zentrale Übersicht der Proxmox-Datensicherungen (per API)
 roles/
   common/                     # Pakete, Zeitzone, Auto-Updates
   users/                      # Benutzer, Gruppen, SSH-Keys, sudo-Regeln (/etc/sudoers.d)
@@ -32,7 +31,6 @@ roles/
   php/                        # PHP + Erweiterungen, php.ini-Einstellungen (mod_php)
   mysql/                      # MySQL (Ubuntu) bzw. MariaDB (Debian), DBs + User
   kubernetes/                 # containerd, kubeadm/kubelet/kubectl, Init, Join, Upgrade
-  proxmox_backup_report/       # Sicherungsstatus aller Proxmox-Cluster → HTML/JSON/Mail
   nginx/                      # optional, nicht in site.yml (Port-Konflikt mit Apache)
 tools/
   proxmox-backup-report/      # Proxmox-Übersicht als Go-Programm: Datenbank, Weboberfläche, Auswertungen
@@ -140,83 +138,11 @@ users_list_base:
   Repo umstellen → kubeadm → `kubeadm upgrade apply/node` → drain → kubelet/kubectl → Neustart → uncordon.
   Bereits aktuelle Nodes werden übersprungen.
 
-## Proxmox-Datensicherungen (Übersicht)
+## Proxmox-Datensicherungen
 
-Zentrale Übersicht aller vzdump-Sicherungen mehrerer Proxmox-VE-Cluster/Einzelhosts – ähnlich der
-Acronis-Konsole: pro VM/Container **OK / Warnung / Fehler / Nicht geschützt**. Läuft nur auf dem
-Ansible-Controller und spricht die Proxmox-API per HTTPS + API-Token an (kein SSH, kein Agent).
-
-**Was ausgewertet wird** (pro Cluster genügt ein Node):
-
-| Quelle (API) | Ergebnis |
-|---|---|
-| `/cluster/resources`, `/nodes` | alle VMs/CTs, Node offline → Cluster-Problem |
-| `/cluster/backup`, `/cluster/backup-info/not-backed-up` | Gast in keinem (aktiven) Job → *Nicht geschützt*, nächster Lauf |
-| `/nodes/<node>/tasks` + Task-Log | Ergebnis **pro Gast** im letzten Lauf, Fehlermeldung, Warnungen, Dauer |
-| `/nodes/<node>/storage/<id>/content` | Backup-Dateien (auch PBS): Alter, Größe, Anzahl, Verifizierung |
-
-**Verlauf (historische Daten):** Pro VM eine Tagesleiste der letzten 14 Tage (grün/gelb/rot/grau,
-Details per Mouseover) mit Erfolgsquote, oben eine Trendgrafik über alle Gäste (auch als Tabelle, pro
-Cluster aufklappbar). Gefüllt wird der Verlauf aus den Task-Logs, den vorhandenen Backup-Dateien (reicht
-so weit zurück wie die Aufbewahrung, z. B. auf dem PBS) und `history.json` im Ausgabeverzeichnis. Diese
-Datei wird bei jedem Lauf fortgeschrieben (Standard: 90 Tage) – so bleibt der Verlauf erhalten, auch
-wenn Proxmox alte Task-Logs löscht oder Backups weggeräumt werden. Pro Tag zählt der letzte Lauf.
-Einstellungen: `proxmox_backup_report_history_days`, `proxmox_backup_report_history_retention_days`,
-`proxmox_backup_report_history_file`. Damit der Verlauf lückenlos bleibt, das Playbook regelmäßig
-(z. B. täglich per Cron) laufen lassen und `history.json` nicht löschen.
-
-Status: letzter Lauf fehlgeschlagen oder letzte erfolgreiche Sicherung älter als
-`proxmox_backup_report_max_age_hours` (Standard 26 h) → **Fehler**; Lauf mit Warnungen oder
-Verifizierung fehlgeschlagen → **Warnung**. Ist ein Cluster nicht erreichbar, erscheint er als Fehler,
-die übrigen werden trotzdem ausgewertet.
-
-**API-Token anlegen** (auf einem Node je Cluster, nur Leserechte):
-
-```bash
-pveum user add backupreport@pve --comment "Backup-Übersicht"
-pveum acl modify / --users backupreport@pve --roles PVEAuditor
-pveum user token add backupreport@pve report --privsep 0
-```
-
-Hinweis: Beim Auflisten von Backup-Dateien auf einem Storage prüft Proxmox je nach Version
-zusätzliche Rechte (`Datastore.AllocateSpace` auf dem Storage, `VM.Backup` auf den Gästen). Fehlen sie,
-bleiben die Spalten Größe/Anzahl/Verifizierung leer; Status und Fehler kommen dann allein aus den
-Task-Logs. Wer das nicht vergeben will, setzt `proxmox_backup_report_check_storage: false`.
-
-**Konfiguration** in `inventories/<env>/host_vars/localhost.yml` (alle Optionen:
-`roles/proxmox_backup_report/defaults/main.yml`), Token-Secret per `ansible-vault`:
-
-```yaml
-proxmox_backup_report_clusters:
-  - name: Cluster Hamburg
-    api_url: https://pve1.example.com:8006
-    api_token_id: "backupreport@pve!report"
-    api_token_secret: "{{ vault_pve_hamburg_token }}"
-    validate_certs: true            # selbstsigniert: ca_path: /pfad/pve-root-ca.pem
-    max_age_hours_vm: {120: 170}    # optional: VM 120 wird nur wöchentlich gesichert
-    ignore_vmids: [9000]            # optional
-proxmox_backup_report_mail_enabled: true
-proxmox_backup_report_mail_to: [it@example.com]
-proxmox_backup_report_mail_host: smtp.example.com
-```
-
-Alternativ ohne Ansible als eigenständiges Go-Programm (eine Binärdatei) – zusätzlich mit Datenbank,
-Weboberfläche (Prüfung „letzte Nacht“, Erfolgsquoten, häufigste Fehler, CSV-Export) und `/health`-Endpunkt
-fürs Monitoring: siehe [`tools/proxmox-backup-report`](tools/proxmox-backup-report/README.md).
-
-**Ausführen (Ansible):**
-
-```bash
-ansible-playbook -i inventories/production/hosts.yml playbooks/proxmox_backup_report.yml --ask-vault-pass
-```
-
-Ergebnis in `reports/proxmox-backup/`: `index.html` (Übersicht mit Filter „Nur Probleme“ und Suche),
-`report.json` (für Monitoring) und `history.json` (Verlauf). Mit `proxmox_backup_report_fail_on_error: true` endet der Lauf bei
-Fehlern mit Exit-Code ≠ 0. Täglich per Cron, z. B. nach den nächtlichen Sicherungen:
-
-```cron
-30 7 * * * cd /opt/ansible && ansible-playbook -i inventories/production/hosts.yml playbooks/proxmox_backup_report.yml --vault-password-file ~/.vault_pass -e proxmox_backup_report_output_dir=/var/www/html/backup
-```
+Die zentrale Übersicht der Proxmox-Sicherungen (Status pro VM, Prüfung „letzte Nacht“, Datenbank,
+Weboberfläche, Auswertungen) ist ein eigenständiges Go-Programm ohne Ansible:
+[`tools/proxmox-backup-report`](tools/proxmox-backup-report/README.md).
 
 ## Wichtig vor dem ersten Lauf
 

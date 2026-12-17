@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Format kompatibel zur history.json der Ansible-Rolle proxmox_backup_report.
+// Format der history.json (Tageswerte pro Gast); wird weiterhin geschrieben und beim ersten Start importiert.
 
 type HistoryEntry struct {
 	TS       int64  `json:"t"`

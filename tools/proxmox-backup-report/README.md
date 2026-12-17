@@ -2,12 +2,40 @@
 
 Zentrale Übersicht der Proxmox-VE-Datensicherungen – **OK / Warnung / Fehler / Nicht geschützt** pro
 VM/Container, mit Verlauf, **Datenbank (SQLite), Weboberfläche und Auswertungen** (letzte Nacht,
-Erfolgsquoten, häufigste Fehler, CSV-Export). Gleiche Auswertung wie die Ansible-Rolle
-`roles/proxmox_backup_report`, aber als einzelne Binärdatei ohne Abhängigkeiten. `report.json` und
-`history.json` sind zwischen beiden Varianten austauschbar – ein Umstieg behält den Verlauf.
+Erfolgsquoten, häufigste Fehler, CSV-Export). Eine einzelne Binärdatei ohne Abhängigkeiten; spricht die
+Proxmox-API per HTTPS + API-Token an (kein SSH, kein Agent auf den Nodes).
 
-Was ausgewertet wird, welche Rechte der API-Token braucht und wie die Status entstehen, steht im
-[Haupt-README](../../README.md#proxmox-datensicherungen-übersicht).
+## Was ausgewertet wird
+
+Pro Cluster genügt ein Node; alle Cluster werden parallel abgefragt.
+
+| Quelle (API) | Ergebnis |
+|---|---|
+| `/cluster/resources`, `/nodes` | alle VMs/CTs, Node offline → Cluster-Problem |
+| `/cluster/backup`, `/cluster/backup-info/not-backed-up` | Gast in keinem (aktiven) Job → *Nicht geschützt*, Zeitplan, nächster Lauf |
+| `/nodes/<node>/tasks` + Task-Log | Ergebnis **pro Gast** jedes Laufs, Fehlermeldung, Warnungen, Dauer |
+| `/nodes/<node>/storage/<id>/content` | Backup-Dateien (auch PBS): Alter, Größe, Anzahl, Verifizierung |
+
+**Status:** letzter Lauf fehlgeschlagen oder letzte erfolgreiche Sicherung älter als `max_age_hours`
+(Standard 26 h, pro Cluster/VM einstellbar) → **Fehler**; Lauf mit Warnungen oder Verifizierung
+fehlgeschlagen → **Warnung**. Ist ein Cluster nicht erreichbar, erscheint er als Fehler, die übrigen werden
+trotzdem ausgewertet. Im Verlauf zählt pro Tag der letzte Lauf; ein Task-Ergebnis hat Vorrang vor einer
+Backup-Datei.
+
+## API-Token anlegen
+
+Auf einem Node je Cluster, nur Leserechte:
+
+```bash
+pveum user add backupreport@pve --comment "Backup-Übersicht"
+pveum acl modify / --users backupreport@pve --roles PVEAuditor
+pveum user token add backupreport@pve report --privsep 0
+```
+
+Beim Auflisten von Backup-Dateien auf einem Storage prüft Proxmox je nach Version zusätzliche Rechte
+(`Datastore.AllocateSpace` auf dem Storage, `VM.Backup` auf den Gästen). Fehlen sie, bleiben Größe,
+Anzahl und Verifizierung leer; Status und Fehler kommen dann allein aus den Task-Logs. Wer das nicht
+vergeben will, setzt `check_storage: false`.
 
 ## Bauen
 

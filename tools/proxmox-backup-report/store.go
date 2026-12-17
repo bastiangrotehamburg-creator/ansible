@@ -148,7 +148,7 @@ func boolInt(b bool) int {
 	return 0
 }
 
-// importHistory übernimmt einmalig eine history.json (z. B. aus der Ansible-Rolle).
+// importHistory übernimmt einmalig eine vorhandene history.json (Verlauf aus der Zeit vor der Datenbank).
 func (s *Store) importHistory(h *History) (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {

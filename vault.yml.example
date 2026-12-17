@@ -5,7 +5,3 @@
 #   git mv inventories/production/group_vars/all.yml inventories/production/group_vars/all/main.yml
 #   ansible-vault create inventories/production/group_vars/all/vault.yml
 vault_mysql_app_password: "CHANGE_ME"
-
-# Proxmox-Sicherungsbericht: Secret des API-Tokens (pveum user token add ...)
-# Ablage: inventories/<env>/host_vars/localhost/vault.yml
-vault_pve_hamburg_token: "00000000-0000-0000-0000-000000000000"

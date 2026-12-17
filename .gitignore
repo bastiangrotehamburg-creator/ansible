@@ -4,4 +4,3 @@ collections/
 *.vault_pass
 __pycache__/
 .venv/
-reports/
