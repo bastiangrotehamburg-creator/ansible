@@ -1,0 +1,25 @@
+# Dienst mit eingebautem Webserver (http://<host>:8080/), Abfrage stündlich.
+# Installation:
+#   install -m 0755 proxmox-backup-report /usr/local/bin/
+#   install -d -m 0755 /etc/proxmox-backup-report
+#   install -m 0644 config.example.yaml /etc/proxmox-backup-report/config.yaml   # anpassen, Secrets nur als ${VAR}
+#   printf 'PVE_HAMBURG_TOKEN=...\n' > /etc/proxmox-backup-report/env && chmod 600 /etc/proxmox-backup-report/env
+#   cp proxmox-backup-report.service /etc/systemd/system/ && systemctl enable --now proxmox-backup-report
+[Unit]
+Description=Proxmox-Sicherungsübersicht
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=proxmox-backup-report
+EnvironmentFile=-/etc/proxmox-backup-report/env
+ExecStart=/usr/local/bin/proxmox-backup-report -config /etc/proxmox-backup-report/config.yaml -serve -listen :8080 -interval 1h
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,45 @@
+# proxmox-backup-report – Beispielkonfiguration
+# ${VAR} wird aus Umgebungsvariablen ersetzt (z. B. Token-Secrets nicht in die Datei schreiben).
+
+# Zeitzone für Datumsangaben und Tagesgrenzen im Verlauf (Standard: Systemzeit)
+timezone: Europe/Berlin
+
+clusters:
+  - name: Cluster Hamburg
+    api_url: https://pve1.example.com:8006
+    api_token_id: "backupreport@pve!report"
+    api_token_secret: ${PVE_HAMBURG_TOKEN}
+    validate_certs: true             # selbstsigniert: ca_file: /etc/proxmox-backup-report/pve-root-ca.pem
+  - name: Kunde Müller (Einzelhost)
+    api_url: https://192.0.2.50:8006
+    api_token_id: "backupreport@pve!report"
+    api_token_secret: ${PVE_MUELLER_TOKEN}
+    validate_certs: false
+    max_age_hours: 50                # optional: Grenze für diesen Cluster
+    max_age_hours_vm: {120: 170}     # optional: VM 120 wird nur wöchentlich gesichert
+    ignore_vmids: [9000]             # optional: nie bewerten
+
+max_age_hours: 26          # letzte erfolgreiche Sicherung älter -> Fehler
+lookback_days: 7           # Task-Logs der letzten X Tage auswerten
+include_templates: false
+include_stopped: true
+check_storage: true        # Backup-Dateien (auch PBS): Größe, Anzahl, Verifizierung
+timeout_seconds: 30
+
+output_dir: /var/lib/proxmox-backup-report   # index.html, report.json, history.json
+# history_file: /var/lib/proxmox-backup-report/history.json
+history_days: 14           # Tage in Tagesleiste und Trend
+history_retention_days: 90 # so lange bleibt der Verlauf gespeichert
+keep_history: false        # zusätzlich backup-report-JJJJ-MM-TT.html ablegen
+fail_on_error: false       # Exit-Code 2 bei Fehlern (auch per -fail-on-error)
+
+mail:
+  enabled: false
+  only_on_problems: false  # einmaliger Lauf: nur bei Warnung/Fehler mailen
+  to: [it@example.com]
+  from: proxmox-backup-report@example.com
+  host: smtp.example.com
+  port: 587
+  security: starttls       # starttls | try | tls (z. B. Port 465) | none
+  username: ""
+  password: ${SMTP_PASSWORD}

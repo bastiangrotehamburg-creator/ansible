@@ -34,6 +34,8 @@ roles/
   kubernetes/                 # containerd, kubeadm/kubelet/kubectl, Init, Join, Upgrade
   proxmox_backup_report/       # Sicherungsstatus aller Proxmox-Cluster → HTML/JSON/Mail
   nginx/                      # optional, nicht in site.yml (Port-Konflikt mit Apache)
+tools/
+  proxmox-backup-report/      # dieselbe Proxmox-Übersicht als Go-Programm (Binary/Dienst)
 ```
 
 ## Einrichtung
@@ -198,7 +200,10 @@ proxmox_backup_report_mail_to: [it@example.com]
 proxmox_backup_report_mail_host: smtp.example.com
 ```
 
-**Ausführen:**
+Alternativ ohne Ansible als eigenständiges Go-Programm (eine Binärdatei, auch als Dienst mit
+Webserver und `/health`-Endpunkt fürs Monitoring): siehe [`tools/proxmox-backup-report`](tools/proxmox-backup-report/README.md).
+
+**Ausführen (Ansible):**
 
 ```bash
 ansible-playbook -i inventories/production/hosts.yml playbooks/proxmox_backup_report.yml --ask-vault-pass
