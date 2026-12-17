@@ -1,0 +1,20 @@
+---
+# Proxmox-Sicherungsbericht (playbooks/proxmox_backup_report.yml), Optionen: roles/proxmox_backup_report/defaults/main.yml
+# Token-Secret per ansible-vault, z. B. in inventories/production/host_vars/localhost/vault.yml
+# (dann diese Datei nach inventories/production/host_vars/localhost/main.yml verschieben).
+proxmox_backup_report_clusters: []
+#  - name: Cluster Hamburg
+#    api_url: https://pve1.production.example.com:8006
+#    api_token_id: "backupreport@pve!report"
+#    api_token_secret: "{{ vault_pve_hamburg_token }}"
+#    validate_certs: true
+#  - name: Kunde Müller (Einzelhost)
+#    api_url: https://192.0.2.50:8006
+#    api_token_id: "backupreport@pve!report"
+#    api_token_secret: "{{ vault_pve_mueller_token }}"
+#    validate_certs: false
+
+proxmox_backup_report_max_age_hours: 26
+proxmox_backup_report_fail_on_error: false
+proxmox_backup_report_mail_enabled: false
+proxmox_backup_report_mail_to: []
