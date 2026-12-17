@@ -15,8 +15,15 @@ proxmox_backup_report_clusters: []
 
 # Letzte erfolgreiche Sicherung älter als X Stunden -> Fehler (26 h = täglich + Puffer)
 proxmox_backup_report_max_age_hours: 26
-# Ausgewertete Task-Historie in Tagen
+# Ausgewertete Task-Historie in Tagen (je Lauf werden diese Task-Logs gelesen)
 proxmox_backup_report_lookback_days: 7
+
+# Verlauf: Tagesleiste pro VM + Trend. Quellen: Task-Logs, Backup-Dateien auf den Storages
+# und der bei jedem Lauf fortgeschriebene Verlauf (history.json) – damit reicht er auch
+# weiter zurück, als Proxmox Task-Logs aufbewahrt.
+proxmox_backup_report_history_days: 14
+proxmox_backup_report_history_retention_days: 90
+proxmox_backup_report_history_file: "{{ proxmox_backup_report_output_dir }}/history.json"
 proxmox_backup_report_include_templates: false
 proxmox_backup_report_include_stopped: true
 # Backup-Dateien auf den Storages (inkl. PBS) auswerten: Größe, Anzahl, Verifizierung

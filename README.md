@@ -153,6 +153,16 @@ Ansible-Controller und spricht die Proxmox-API per HTTPS + API-Token an (kein SS
 | `/nodes/<node>/tasks` + Task-Log | Ergebnis **pro Gast** im letzten Lauf, Fehlermeldung, Warnungen, Dauer |
 | `/nodes/<node>/storage/<id>/content` | Backup-Dateien (auch PBS): Alter, Größe, Anzahl, Verifizierung |
 
+**Verlauf (historische Daten):** Pro VM eine Tagesleiste der letzten 14 Tage (grün/gelb/rot/grau,
+Details per Mouseover) mit Erfolgsquote, oben eine Trendgrafik über alle Gäste (auch als Tabelle, pro
+Cluster aufklappbar). Gefüllt wird der Verlauf aus den Task-Logs, den vorhandenen Backup-Dateien (reicht
+so weit zurück wie die Aufbewahrung, z. B. auf dem PBS) und `history.json` im Ausgabeverzeichnis. Diese
+Datei wird bei jedem Lauf fortgeschrieben (Standard: 90 Tage) – so bleibt der Verlauf erhalten, auch
+wenn Proxmox alte Task-Logs löscht oder Backups weggeräumt werden. Pro Tag zählt der letzte Lauf.
+Einstellungen: `proxmox_backup_report_history_days`, `proxmox_backup_report_history_retention_days`,
+`proxmox_backup_report_history_file`. Damit der Verlauf lückenlos bleibt, das Playbook regelmäßig
+(z. B. täglich per Cron) laufen lassen und `history.json` nicht löschen.
+
 Status: letzter Lauf fehlgeschlagen oder letzte erfolgreiche Sicherung älter als
 `proxmox_backup_report_max_age_hours` (Standard 26 h) → **Fehler**; Lauf mit Warnungen oder
 Verifizierung fehlgeschlagen → **Warnung**. Ist ein Cluster nicht erreichbar, erscheint er als Fehler,
@@ -194,8 +204,8 @@ proxmox_backup_report_mail_host: smtp.example.com
 ansible-playbook -i inventories/production/hosts.yml playbooks/proxmox_backup_report.yml --ask-vault-pass
 ```
 
-Ergebnis in `reports/proxmox-backup/`: `index.html` (Übersicht mit Filter „Nur Probleme“ und Suche) und
-`report.json` (für Monitoring). Mit `proxmox_backup_report_fail_on_error: true` endet der Lauf bei
+Ergebnis in `reports/proxmox-backup/`: `index.html` (Übersicht mit Filter „Nur Probleme“ und Suche),
+`report.json` (für Monitoring) und `history.json` (Verlauf). Mit `proxmox_backup_report_fail_on_error: true` endet der Lauf bei
 Fehlern mit Exit-Code ≠ 0. Täglich per Cron, z. B. nach den nächtlichen Sicherungen:
 
 ```cron

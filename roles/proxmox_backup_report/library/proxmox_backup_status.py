@@ -43,19 +43,36 @@ options:
   timeout:
     type: int
     default: 30
+  history_file:
+    description: Gespeicherter Verlauf (JSON), wird gelesen und mit den neuen Daten zusammengeführt
+      zurückgegeben (Rückgabewert history). Schreiben übernimmt das Playbook.
+    type: path
+  history_days:
+    description: Anzahl Tage in Tagesleiste und Trend.
+    type: int
+    default: 14
+  history_retention_days:
+    description: So lange bleiben Tage im gespeicherten Verlauf.
+    type: int
+    default: 90
 """
 
 RETURN = r"""
 report:
-  description: Clusters mit Gästen, Zusammenfassung und Fehlermeldungen.
+  description: Clusters mit Gästen, Zusammenfassung, Tagesverlauf und Fehlermeldungen.
+  type: dict
+  returned: always
+history:
+  description: Zusammengeführter Verlauf pro Gast und Tag (zum Speichern in history_file).
   type: dict
   returned: always
 """
 
 import json
+import os
 import re
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible.module_utils.six.moves.urllib.parse import quote, urlencode
@@ -225,6 +242,7 @@ def collect_cluster(cluster, params, now):
     # ---- vzdump-Tasks + Logs ----
     last_run = {}  # vmid -> dict (neuester Lauf)
     last_ok = {}  # vmid -> starttime des neuesten erfolgreichen Laufs
+    events = {}  # vmid -> [(zeit, ergebnis, meldung, dauer)] für den Verlauf
     running = set()
     for node in online_nodes:
         try:
@@ -259,6 +277,8 @@ def collect_cluster(cluster, params, now):
                     continue
                 if result in ("ok", "warning"):
                     last_ok[vmid] = max(last_ok.get(vmid, 0), start)
+                events.setdefault(vmid, []).append(
+                    (start, result, res["message"] or "; ".join(res["warnings"][:3]), res.get("duration", ""), "task"))
                 if vmid not in last_run or start > last_run[vmid]["time"]:
                     last_run[vmid] = {
                         "time": start,
@@ -305,6 +325,10 @@ def collect_cluster(cluster, params, now):
                 entry = archives.setdefault(vmid, {"latest": 0, "count": 0, "size": 0,
                                                    "verification": "", "storage": ""})
                 entry["count"] += 1
+                if item.get("ctime"):
+                    events.setdefault(vmid, []).append(
+                        (int(item["ctime"]), "ok", "Backup auf %s (%s)" % (sid, fmt_bytes(item.get("size"))), "",
+                         "storage"))
                 if int(item.get("ctime", 0)) > entry["latest"]:
                     entry["latest"] = int(item.get("ctime", 0))
                     entry["size"] = item.get("size", 0)
@@ -387,10 +411,97 @@ def collect_cluster(cluster, params, now):
             "next_run": fmt_ts(next_runs[0]) if next_runs else "",
             "jobs": ", ".join(j.get("id", "") for j in covering),
             "upid": run["upid"] if run else "",
+            "events": events.get(vmid, []),
         })
 
     out["guests"].sort(key=lambda g: (STATUS_ORDER[g["status"]], g["vmid"]))
     return out
+
+
+WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+RESULT_LABEL = {"ok": "Erfolgreich", "warning": "Mit Warnungen", "error": "Fehlgeschlagen",
+                "none": "Keine Sicherung"}
+
+
+def day_of(ts):
+    return datetime.fromtimestamp(int(ts)).strftime("%Y-%m-%d")
+
+
+def load_history(path):
+    """Gespeicherten Verlauf lesen; fehlende/kaputte Datei -> leerer Verlauf."""
+    if path and os.path.isfile(path):
+        try:
+            with open(path) as handle:
+                data = json.load(handle)
+            if isinstance(data.get("guests"), dict):
+                return data
+        except (ValueError, OSError):
+            pass
+    return {"version": 1, "guests": {}}
+
+
+def merge_history(history, clusters, retention_days, today):
+    """Ereignisse der aktuellen Abfrage in den Verlauf übernehmen.
+
+    Pro Tag gilt der letzte Task-Lauf; eine Backup-Datei zählt nur für Tage ohne Task-Ergebnis
+    (z. B. wenn Proxmox das Task-Log schon gelöscht hat).
+    """
+    for cluster in clusters:
+        for guest in cluster["guests"]:
+            key = "%s|%s" % (cluster["name"], guest["vmid"])
+            entry = history["guests"].setdefault(key, {"days": {}})
+            entry.update({"cluster": cluster["name"], "vmid": guest["vmid"], "name": guest["name"]})
+            for ts, result, message, duration, source in guest.pop("events", []):
+                day = day_of(ts)
+                current = entry["days"].get(day)
+                if current is not None:
+                    current_is_task = current.get("s", "task") == "task"
+                    if current_is_task and source != "task":
+                        continue
+                    if current_is_task == (source == "task") and ts < current["t"]:
+                        continue
+                entry["days"][day] = {"t": int(ts), "r": result, "m": (message or "")[:300], "d": duration, "s": source}
+    cutoff = (today - timedelta(days=retention_days)).strftime("%Y-%m-%d")
+    for key in list(history["guests"]):
+        days = history["guests"][key]["days"]
+        for day in [d for d in days if d < cutoff]:
+            del days[day]
+        if not days:
+            del history["guests"][key]
+    return history
+
+
+def apply_history(history, clusters, window_days, today):
+    """Tagesleiste pro Gast und Tagestrend pro Cluster/gesamt berechnen."""
+    window = [today - timedelta(days=i) for i in range(window_days - 1, -1, -1)]
+    columns = [{"date": d.strftime("%Y-%m-%d"), "label": "%s %s" % (WEEKDAYS[d.weekday()], d.strftime("%d.%m."))}
+               for d in window]
+    overall = [{"date": c["date"], "label": c["label"], "ok": 0, "warning": 0, "error": 0, "none": 0}
+               for c in columns]
+    for cluster in clusters:
+        trend = [dict(t, ok=0, warning=0, error=0, none=0) for t in overall]
+        for guest in cluster["guests"]:
+            days = history["guests"].get("%s|%s" % (cluster["name"], guest["vmid"]), {}).get("days", {})
+            strip, runs, good = [], 0, 0
+            for idx, col in enumerate(columns):
+                entry = days.get(col["date"])
+                result = entry["r"] if entry else "none"
+                if entry:
+                    runs += 1
+                    good += result in ("ok", "warning")
+                title = "%s: %s" % (col["label"], RESULT_LABEL[result])
+                if entry and entry.get("m") and result != "ok":
+                    title += " – " + entry["m"]
+                elif entry and entry.get("d"):
+                    title += " (%s)" % entry["d"]
+                strip.append({"date": col["date"], "r": result, "title": title})
+                if guest["status"] != "unprotected":
+                    trend[idx][result] += 1
+                    overall[idx][result] += 1
+            guest["history"] = strip
+            guest["success_rate"] = "%d/%d" % (good, runs) if runs else ""
+        cluster["trend"] = trend
+    return overall
 
 
 def summarize(guests, errors):
@@ -427,6 +538,9 @@ def run_module():
             include_stopped=dict(type="bool", default=True),
             check_storage=dict(type="bool", default=True),
             timeout=dict(type="int", default=30),
+            history_file=dict(type="path"),
+            history_days=dict(type="int", default=14),
+            history_retention_days=dict(type="int", default=90),
         ),
         supports_check_mode=True,
     )
@@ -442,6 +556,11 @@ def run_module():
         data["summary"] = summarize(data["guests"], data["errors"])
         clusters.append(data)
 
+    today = date.fromtimestamp(now)
+    history = merge_history(load_history(module.params["history_file"]), clusters,
+                            max(module.params["history_retention_days"], module.params["history_days"]), today)
+    trend = apply_history(history, clusters, module.params["history_days"], today)
+
     all_guests = [g for c in clusters for g in c["guests"]]
     all_errors = [e for c in clusters for e in c["errors"]]
     report = {
@@ -449,9 +568,12 @@ def run_module():
         "generated_ts": int(now),
         "max_age_hours": module.params["max_age_hours"],
         "summary": summarize(all_guests, all_errors),
+        "history_days": module.params["history_days"],
+        "trend": trend,
         "clusters": clusters,
     }
-    module.exit_json(changed=False, report=report)
+    history["updated"] = report["generated"]
+    module.exit_json(changed=False, report=report, history=history)
 
 
 def main():

@@ -2,6 +2,7 @@
 {% set r = proxmox_backup_report_data %}
 {% set s = r.summary %}
 {% set labels = {'ok': 'OK', 'warning': 'Warnung', 'error': 'Fehler', 'unprotected': 'Nicht geschützt'} %}
+{% set hlabels = {'ok': 'Erfolgreich', 'warning': 'Mit Warnungen', 'error': 'Fehlgeschlagen', 'none': 'Keine Sicherung'} %}
 {% set icons = {'ok': '&#10004;', 'warning': '!', 'error': '&#10006;', 'unprotected': '&#8211;'} %}
 <!DOCTYPE html>
 <html lang="de">
@@ -62,6 +63,28 @@
   .controls input { cursor: text; min-width: 220px; }
   details { margin-top: 10px; } summary { cursor: pointer; color: var(--muted); }
   footer { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  :root { --none: #d5d7db; }
+  @media (prefers-color-scheme: dark) { :root { --none: #3a3a3a; } }
+  .strip { display: inline-flex; gap: 2px; vertical-align: middle; }
+  .strip span { width: 9px; height: 16px; border-radius: 2px; background: var(--none); }
+  .strip .ok { background: var(--ok); } .strip .warning { background: var(--warning); }
+  .strip .error { background: var(--error); }
+  .rate { font-size: 12px; color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .chart { display: flex; align-items: flex-end; gap: 6px; height: 150px; padding-top: 8px; border-bottom: 1px solid var(--line); }
+  .col { flex: 1; display: flex; flex-direction: column-reverse; gap: 2px; height: 100%; justify-content: flex-start; min-width: 8px; cursor: default; }
+  .col span { display: block; width: 100%; }
+  .col span:last-child { border-radius: 4px 4px 0 0; }
+  .col .ok { background: var(--ok); } .col .warning { background: var(--warning); }
+  .col .error { background: var(--error); } .col .none { background: var(--none); }
+  .axis { display: flex; gap: 6px; font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .axis span { flex: 1; text-align: center; min-width: 8px; white-space: nowrap; overflow: hidden; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin: 4px 0 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .legend .ok { background: var(--ok); } .legend .warning { background: var(--warning); }
+  .legend .error { background: var(--error); } .legend .none { background: var(--none); }
+  #tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--text); border: 1px solid var(--line);
+         box-shadow: 0 4px 14px rgba(0,0,0,.15); border-radius: 6px; padding: 6px 9px; font-size: 12px; max-width: 360px;
+         white-space: pre-line; display: none; z-index: 10; }
 </style>
 </head>
 <body>
@@ -82,6 +105,52 @@
   <div class="tile error"><div class="badge error"><i aria-hidden="true">{{ icons.error }}</i>Cluster-Probleme</div><div class="num">{{ s.cluster_errors }}</div></div>
 {% endif %}
 </section>
+
+{% macro trend_chart(trend) %}
+{% set ns = namespace(max=1) %}
+{% for d in trend %}{% set ns.max = [ns.max, d.ok + d.warning + d.error + d.none] | max %}{% endfor %}
+{% set step = ((trend | length) / 14) | round(0, 'ceil') | int %}
+  <div class="legend">
+{% for key in ['ok', 'warning', 'error', 'none'] %}
+    <span><i class="{{ key }}"></i>{{ hlabels[key] }}</span>
+{% endfor %}
+  </div>
+  <div class="chart" role="img" aria-label="Sicherungen pro Tag, letzte {{ trend | length }} Tage">
+{% for d in trend %}
+    <div class="col" title="{{ d.label }}&#10;Erfolgreich: {{ d.ok }}&#10;Mit Warnungen: {{ d.warning }}&#10;Fehlgeschlagen: {{ d.error }}&#10;Keine Sicherung: {{ d.none }}">
+{% for key in ['error', 'warning', 'ok', 'none'] if d[key] %}
+      <span class="{{ key }}" style="height: calc({{ (d[key] * 100 / ns.max) | round(2) }}% - 2px)"></span>
+{% endfor %}
+    </div>
+{% endfor %}
+  </div>
+  <div class="axis">
+{% for d in trend %}
+    <span>{{ d.label if (loop.revindex0 % step == 0) else '' }}</span>
+{% endfor %}
+  </div>
+  <details>
+    <summary>Als Tabelle</summary>
+    <div class="wrap">
+    <table>
+      <thead><tr><th>Tag</th><th>Erfolgreich</th><th>Mit Warnungen</th><th>Fehlgeschlagen</th><th>Keine Sicherung</th></tr></thead>
+      <tbody>
+{% for d in trend | reverse %}
+        <tr><td>{{ d.label }}</td><td class="num">{{ d.ok }}</td><td class="num">{{ d.warning }}</td><td class="num">{{ d.error }}</td><td class="num">{{ d.none }}</td></tr>
+{% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+{% endmacro %}
+
+{% if r.trend is defined and r.trend %}
+<section class="card">
+  <div class="card-head"><h2>Verlauf – letzte {{ r.history_days }} Tage</h2>
+    <span class="muted">Gäste mit Sicherungsjob, Ergebnis des letzten Laufs je Tag</span></div>
+{{ trend_chart(r.trend) }}
+</section>
+{% endif %}
 
 <div class="controls" id="controls" hidden>
   <button type="button" data-filter="all" class="active">Alle</button>
@@ -123,7 +192,7 @@
       <tr>
         <th>Status</th><th>VMID</th><th>Name</th><th>Typ</th><th>Node</th>
         <th>Letzte Sicherung</th><th>Alter</th><th>Dauer</th><th>Größe</th><th>Anzahl</th>
-        <th>Nächste</th><th>Meldung</th>
+        <th>Nächste</th><th>Verlauf ({{ r.history_days | default(14) }} Tage)</th><th>Meldung</th>
       </tr>
     </thead>
     <tbody>
@@ -141,12 +210,21 @@
         <td class="num">{{ g.size or '–' }}</td>
         <td class="num">{{ g.archive_count or '–' }}</td>
         <td class="nowrap">{{ g.next_run or '–' }}</td>
+        <td class="nowrap"><span class="strip">
+          {%- for h in g.history | default([]) %}<span class="{{ h.r }}" title="{{ h.title | e }}"></span>{% endfor -%}
+          </span>{% if g.success_rate | default('') %}<span class="rate" title="Tage mit erfolgreicher Sicherung / Tage mit Sicherungslauf">{{ g.success_rate }}</span>{% endif %}</td>
         <td>{{ g.reason | e }}{% if g.verification == 'ok' %} <span class="pill">verifiziert</span>{% endif %}</td>
       </tr>
 {% endfor %}
     </tbody>
   </table>
   </div>
+{% endif %}
+{% if c.trend is defined and c.trend and r.clusters | length > 1 and c.guests %}
+  <details>
+    <summary>Verlauf dieses Clusters</summary>
+{{ trend_chart(c.trend) }}
+  </details>
 {% endif %}
 {% if c.jobs %}
   <details>
@@ -170,10 +248,27 @@
 {% endfor %}
 
 <footer>„Letzte Sicherung“ = neueste erfolgreiche Sicherung (Task-Log oder Backup-Datei auf dem Storage).
-Älter als die Grenze oder fehlgeschlagener letzter Lauf = Fehler.</footer>
+Älter als die Grenze oder fehlgeschlagener letzter Lauf = Fehler. Verlauf: pro Tag zählt der letzte Lauf;
+Quellen sind Task-Logs, vorhandene Backup-Dateien und der gespeicherte Verlauf (history.json).</footer>
 
+<div id="tip" role="tooltip"></div>
 <script>
 {% raw %}
+(function () {
+  var tip = document.getElementById('tip');
+  document.querySelectorAll('[title]').forEach(function (el) {
+    el.setAttribute('data-tip', el.getAttribute('title'));
+    el.removeAttribute('title');
+    el.addEventListener('mouseenter', function () { tip.textContent = el.getAttribute('data-tip'); tip.style.display = 'block'; });
+    el.addEventListener('mousemove', function (e) {
+      var x = e.clientX + 14, y = e.clientY + 14;
+      if (x + tip.offsetWidth > window.innerWidth - 8) { x = e.clientX - tip.offsetWidth - 14; }
+      if (y + tip.offsetHeight > window.innerHeight - 8) { y = e.clientY - tip.offsetHeight - 14; }
+      tip.style.left = x + 'px'; tip.style.top = y + 'px';
+    });
+    el.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
+  });
+})();
 (function () {
   var controls = document.getElementById('controls');
   controls.hidden = false;
