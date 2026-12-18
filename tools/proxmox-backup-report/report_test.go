@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -532,5 +533,110 @@ func TestMigrateFinal(t *testing.T) {
 	known, _ = store.knownTasks(0)
 	if ev, ok := known["A"]["UPID:x"]["100"]; !ok || ev.result != "ok" {
 		t.Errorf("nach erneutem Lesen erwartet vollständig: %v", known)
+	}
+}
+
+// Grenze aus dem Zeitplan, mit den Zeitplänen aus einer echten Umgebung.
+func TestAgeLimit(t *testing.T) {
+	cases := []struct {
+		specs []string
+		want  int
+		auto  bool
+	}{
+		{[]string{"21:00"}, 26, false},                           // täglich: Grundwert
+		{[]string{"daily"}, 26, false},                           //
+		{[]string{"sun..wed 21:00", "mon..thu 00:00"}, 95, true}, // Do 00:00 -> So 21:00 = 93 h
+		{[]string{"mon..fri 00:00"}, 74, true},                   // Fr 00:00 -> Mo 00:00 = 72 h
+		{[]string{"sun 01:00"}, 170, true},                       // wöchentlich = 168 h
+		{[]string{"sat 01:00", "sun 23:00"}, 124, true},          // So 23:00 -> Sa 01:00 = 122 h
+		{[]string{"mon..fri */2:00"}, 51, true},                  // stündlich Mo–Fr: Fr 23:00 -> Mo 00:00 = 49 h
+		{[]string{"1st sat 02:00"}, 26, false},                   // monatlich: nicht auswertbar -> Grundwert
+		{nil, 26, false},
+	}
+	for _, c := range cases {
+		got, auto := ageLimit(26, c.specs, true)
+		if got != c.want || auto != c.auto {
+			t.Errorf("%v: %d (%v), erwartet %d (%v)", c.specs, got, auto, c.want, c.auto)
+		}
+	}
+	if got, _ := ageLimit(26, []string{"sun 01:00"}, false); got != 26 {
+		t.Errorf("abgeschaltet: %d, erwartet 26", got)
+	}
+	if got, _ := ageLimit(50, []string{"sun 01:00"}, true); got != 194 { // Puffer 26 h
+		t.Errorf("Grundwert 50: %d, erwartet 194", got)
+	}
+}
+
+// Wöchentlicher Job: Lauf vor 169 h liegt außerhalb von lookback_days 7, muss aber gefunden
+// werden und ist OK; ein Pool mit Mo–Do-Plan ist nach 34 h noch OK.
+func TestScheduleLimitsInCollect(t *testing.T) {
+	now := time.Now()
+	n := now.Unix()
+	type m = map[string]any
+	tasks := []m{
+		{"upid": "UPID:pve1:1:a:vzdump::root@pam:", "type": "vzdump", "starttime": n - 169*3600, "endtime": n - 168*3600, "status": "OK"},
+		{"upid": "UPID:pve1:2:b:vzdump::root@pam:", "type": "vzdump", "starttime": n - 34*3600, "endtime": n - 33*3600, "status": "OK"},
+	}
+	logs := map[string][]string{
+		"UPID:pve1:1:a:vzdump::root@pam:": {"INFO: Starting Backup of VM 300 (qemu)", "INFO: Finished Backup of VM 300 (00:01:00)"},
+		"UPID:pve1:2:b:vzdump::root@pam:": {"INFO: Starting Backup of VM 301 (qemu)", "INFO: Finished Backup of VM 301 (00:01:00)",
+			"INFO: Starting Backup of VM 302 (qemu)", "INFO: Finished Backup of VM 302 (00:01:00)"},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/api2/json")
+		parts := strings.Split(strings.Trim(p, "/"), "/")
+		var data any
+		switch {
+		case p == "/cluster/resources" && r.URL.Query().Get("type") == "vm":
+			data = []m{{"vmid": 300, "name": "dev1", "type": "qemu", "node": "pve1", "status": "running", "pool": "dev"},
+				{"vmid": 301, "name": "srv1", "type": "qemu", "node": "pve1", "status": "running", "pool": "prod-server"},
+				{"vmid": 302, "name": "daily1", "type": "qemu", "node": "pve1", "status": "running", "pool": "daily"}}
+		case p == "/cluster/resources":
+			data = []m{}
+		case p == "/nodes":
+			data = []m{{"node": "pve1", "status": "online"}}
+		case p == "/cluster/backup":
+			data = []m{{"id": "w", "enabled": 1, "pool": "dev", "schedule": "sun 01:00"},
+				{"id": "p1", "enabled": 1, "pool": "prod-server", "schedule": "sun..wed 21:00"},
+				{"id": "p2", "enabled": 1, "pool": "prod-server", "schedule": "mon..thu 00:00"},
+				{"id": "d", "enabled": 1, "pool": "daily", "schedule": "21:00"}}
+		case p == "/cluster/backup-info/not-backed-up":
+			data = []m{}
+		case len(parts) == 3 && parts[2] == "tasks":
+			since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+			var out []m
+			for _, t := range tasks {
+				if t["starttime"].(int64) >= since { // wie Proxmox: "since" wird beachtet
+					out = append(out, t)
+				}
+			}
+			data = out
+		case len(parts) == 5 && parts[2] == "tasks":
+			var lines []m
+			for i, l := range logs[parts[3]] {
+				lines = append(lines, m{"n": i + 1, "t": l})
+			}
+			data = lines
+		}
+		json.NewEncoder(w).Encode(m{"data": data})
+	}))
+	defer srv.Close()
+	cfg := &Config{Clusters: []ClusterConfig{{Name: "C", APIURL: srv.URL, APITokenID: "a!b", APITokenSecret: "x"}},
+		OutputDir: t.TempDir(), TimeoutSeconds: 5}
+	if err := cfg.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	c := (&collector{cfg: cfg, now: now}).collect(context.Background(), cfg.Clusters[0])
+	if len(c.Errors) > 0 {
+		t.Fatal(c.Errors)
+	}
+	want := map[int]string{300: "ok", 301: "ok", 302: "error"}
+	for _, g := range c.Guests {
+		if g.Status != want[g.VMID] {
+			t.Errorf("VM %d: %s (%s), erwartet %s", g.VMID, g.Status, g.Reason, want[g.VMID])
+		}
+		if g.VMID == 302 && !strings.Contains(g.Reason, "(Grenze 26 h)") {
+			t.Errorf("VM 302: %s", g.Reason)
+		}
 	}
 }

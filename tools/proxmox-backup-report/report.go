@@ -64,7 +64,22 @@ func summarize(guests []*Guest, errors int) Summary {
 // berechnet den Verlauf aus allen gespeicherten Läufen.
 func buildReport(ctx context.Context, cfg *Config, store *Store) (*Report, *History, error) {
 	now := time.Now().In(cfg.location)
-	known, err := store.knownTasks(now.Add(-time.Duration(cfg.LookbackDays+1) * 24 * time.Hour).Unix())
+	// gespeicherte Tasks für den größtmöglichen Abfragezeitraum (siehe collectInto)
+	hours := cfg.LookbackDays * 24
+	if h := 7*24 + cfg.MaxAgeHours; h > hours { // wöchentlicher Zeitplan + Puffer
+		hours = h
+	}
+	for _, cc := range cfg.Clusters {
+		if cc.MaxAgeHours+7*24 > hours {
+			hours = cc.MaxAgeHours + 7*24
+		}
+		for _, h := range cc.MaxAgeHoursVM {
+			if h > hours {
+				hours = h
+			}
+		}
+	}
+	known, err := store.knownTasks(now.Add(-time.Duration(hours+48) * time.Hour).Unix())
 	if err != nil {
 		return nil, nil, fmt.Errorf("Datenbank lesen: %w", err)
 	}

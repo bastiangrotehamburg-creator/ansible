@@ -42,6 +42,7 @@ type MailConfig struct {
 type Config struct {
 	Clusters             []ClusterConfig `yaml:"clusters"`
 	MaxAgeHours          int             `yaml:"max_age_hours"`
+	MaxAgeFromSchedule   *bool           `yaml:"max_age_from_schedule"`
 	LookbackDays         int             `yaml:"lookback_days"`
 	IncludeTemplates     bool            `yaml:"include_templates"`
 	IncludeStopped       *bool           `yaml:"include_stopped"`

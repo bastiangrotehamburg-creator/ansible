@@ -337,6 +337,7 @@ Die Meldungen stehen in `sudo journalctl -u proxmox-backup-report -l --no-pager`
 | `x509: certificate signed by unknown authority` | Proxmox-CA fehlt | Schritt 6 |
 | `x509: certificate is valid for pve1, not …` | `api_url` passt nicht zum Zertifikat | Hostnamen aus dem Zertifikat in `api_url` verwenden |
 | `connection refused` / `timeout` | Proxmox nicht erreichbar | Netz, Firewall, Port 8006 prüfen: `curl -k https://pve1:8006` |
+| `Letzte erfolgreiche Sicherung vor … (Grenze 26 h)` bei vielen VMs | Job läuft seltener als täglich und sein Zeitplan ist nicht auswertbar (z. B. monatlich), oder die VM hat eine feste Grenze | Zeitplan prüfen; feste Grenze per `max_age_hours_vm: {VMID: Stunden}` beim Cluster. Bei Zeitplänen wie `mon..fri 00:00` oder `sun 01:00` setzt das Programm die Grenze selbst („Grenze … laut Zeitplan“) |
 | `Datenbank …: unable to open database file` oder `Ordner … nicht beschreibbar` | `output_dir` oder `database` zeigt z. B. auf `/etc/proxmox-backup-report` | `output_dir: /var/lib/proxmox-backup-report`, Zeilen `database:` und `history_file:` entfernen |
 | `Ausgabe schreiben: … read-only file system` | `output_dir` zeigt nicht auf `/var/lib/proxmox-backup-report` | `output_dir` korrigieren |
 | `bind: address already in use` | Port 8080 belegt | anderen Port in `ExecStart` (Schritt 11) |

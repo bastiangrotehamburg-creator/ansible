@@ -125,6 +125,65 @@ func (s schedule) scheduledIn(start, end time.Time) bool {
 	return false
 }
 
+// maxScheduleGap liefert die längste Pause zwischen zwei geplanten Läufen (über alle Zeitpläne
+// zusammen, wochenweise betrachtet). ok=false, wenn ein Zeitplan nicht auswertbar ist.
+func maxScheduleGap(specs []string) (time.Duration, bool) {
+	const week = 7 * 24 * 60
+	var runs []int // Minuten seit Sonntag 00:00
+	for _, spec := range specs {
+		s, ok := parseSchedule(spec)
+		if !ok {
+			return 0, false
+		}
+		for d := 0; d < 7; d++ {
+			if !s.days[d] {
+				continue
+			}
+			if s.anyTime {
+				for h := 0; h < 24; h++ {
+					runs = append(runs, d*1440+h*60)
+				}
+				continue
+			}
+			runs = append(runs, d*1440+s.hour*60+s.minute)
+		}
+	}
+	if len(runs) == 0 {
+		return 0, false
+	}
+	sort.Ints(runs)
+	gap := runs[0] + week - runs[len(runs)-1] // über das Wochenende hinweg
+	for i := 1; i < len(runs); i++ {
+		if g := runs[i] - runs[i-1]; g > gap {
+			gap = g
+		}
+	}
+	return time.Duration(gap) * time.Minute, true
+}
+
+// ageLimit bestimmt die erlaubte Zeit seit der letzten erfolgreichen Sicherung in Stunden.
+// base gilt für täglich gesicherte Gäste; bei selteneren Zeitplänen wird die längste Pause
+// zwischen zwei Läufen plus derselbe Puffer (base - 24 h) erlaubt. fromSchedule meldet,
+// ob die Grenze aus dem Zeitplan stammt.
+func ageLimit(base int, specs []string, auto bool) (hours int, fromSchedule bool) {
+	if !auto || len(specs) == 0 {
+		return base, false
+	}
+	gap, ok := maxScheduleGap(specs)
+	if !ok {
+		return base, false
+	}
+	slack := base - 24
+	if slack < 0 {
+		slack = 0
+	}
+	h := int((gap+time.Hour-1)/time.Hour) + slack
+	if h <= base {
+		return base, false
+	}
+	return h, true
+}
+
 // ---------------- Nacht-Auswertung ----------------
 
 // nightResult: ok | warning | error | missing (geplant, aber nicht gelaufen) |

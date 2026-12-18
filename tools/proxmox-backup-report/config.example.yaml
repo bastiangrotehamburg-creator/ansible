@@ -16,11 +16,13 @@ clusters:
     api_token_secret: ${PVE_MUELLER_TOKEN}
     validate_certs: false
     max_age_hours: 50                # optional: Grenze für diesen Cluster
-    max_age_hours_vm: {120: 170}     # optional: VM 120 wird nur wöchentlich gesichert
+    max_age_hours_vm: {120: 200}     # optional: feste Grenze für einzelne VMs (Vorrang vor dem Zeitplan)
     ignore_vmids: [9000]             # optional: nie bewerten
 
-max_age_hours: 26          # letzte erfolgreiche Sicherung älter -> Fehler
-lookback_days: 7           # Task-Logs der letzten X Tage auswerten
+max_age_hours: 26          # letzte erfolgreiche Sicherung älter -> Fehler (gilt für täglich gesicherte VMs)
+max_age_from_schedule: true  # seltenere Jobs (z. B. Mo–Fr, wöchentlich): Grenze = längste Pause laut
+                             # Zeitplan + Puffer (max_age_hours - 24); max_age_hours_vm hat Vorrang
+lookback_days: 7           # Task-Logs der letzten X Tage auswerten (bei seltenen Zeitplänen automatisch länger)
 include_templates: false
 include_stopped: true
 check_storage: true        # Backup-Dateien (auch PBS): Größe, Anzahl, Verifizierung

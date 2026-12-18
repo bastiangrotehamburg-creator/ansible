@@ -359,7 +359,6 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 	for _, id := range cc.IgnoreVMIDs {
 		ignore[strconv.Itoa(id)] = true
 	}
-	since := c.now.Add(-time.Duration(c.cfg.LookbackDays) * 24 * time.Hour).Unix()
 
 	resources, err := api.list(ctx, "/cluster/resources", url.Values{"type": {"vm"}})
 	if err != nil {
@@ -403,6 +402,23 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 			Comment: j.str("comment"), NextRun: c.fmtTS(j.num("next-run")), Selection: selection,
 		})
 	}
+
+	// Zeitraum der Tasks: mindestens so lang wie die größte erlaubte Pause, sonst fiele z. B. bei
+	// wöchentlichen Jobs der letzte Lauf kurz vor dem nächsten aus dem Blick.
+	lookbackHours := c.cfg.LookbackDays * 24
+	for _, j := range jobs {
+		if jobEnabled(j) {
+			if h, _ := ageLimit(maxAge, []string{jobSchedule(j)}, boolDefault(c.cfg.MaxAgeFromSchedule, true)); h+24 > lookbackHours {
+				lookbackHours = h + 24
+			}
+		}
+	}
+	for _, h := range cc.MaxAgeHoursVM {
+		if h+24 > lookbackHours {
+			lookbackHours = h + 24
+		}
+	}
+	since := c.now.Add(-time.Duration(lookbackHours) * time.Hour).Unix()
 
 	// ---- vzdump-Tasks + Logs ----
 	type run struct {
@@ -551,9 +567,13 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 			newestOK = a.latest
 		}
 		vmidInt, _ := strconv.Atoi(vmid)
-		limit := maxAge
+		var specs []string
+		for _, j := range enabledJobs {
+			specs = append(specs, jobSchedule(j))
+		}
+		limit, limitFromSchedule := ageLimit(maxAge, specs, boolDefault(c.cfg.MaxAgeFromSchedule, true))
 		if v, ok := cc.MaxAgeHoursVM[vmidInt]; ok {
-			limit = v
+			limit, limitFromSchedule = v, false
 		}
 
 		protected := len(enabledJobs) > 0
@@ -586,7 +606,11 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 			reasons = append(reasons, "Keine erfolgreiche Sicherung gefunden")
 		case protected && age > int64(limit)*3600:
 			status = "error"
-			reasons = append(reasons, fmt.Sprintf("Letzte erfolgreiche Sicherung vor %s (Grenze %d h)", fmtAge(age), limit))
+			src := ""
+			if limitFromSchedule {
+				src = " laut Zeitplan"
+			}
+			reasons = append(reasons, fmt.Sprintf("Letzte erfolgreiche Sicherung vor %s (Grenze %d h%s)", fmtAge(age), limit, src))
 		}
 		if status == "ok" && r != nil && r.result == "warning" {
 			status = "warning"
@@ -625,9 +649,7 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 			NextRun: c.fmtTS(nextRun), Jobs: strings.Join(jobIDs, ", "), Size: fmtBytes(a.size),
 			events: events[vmid], protected: protected, limitHours: limit,
 		}
-		for _, j := range enabledJobs {
-			g.schedules = append(g.schedules, jobSchedule(j))
-		}
+		g.schedules = specs
 		if len(reasons) > 0 {
 			g.Reason = strings.Join(reasons, "; ")
 		}
