@@ -13,7 +13,7 @@ StateDirectory=proxmox-backup-report
 StateDirectoryMode=0750
 # Secrets: root-only-Datei, systemd liest sie vor dem Wechsel zum Benutzer
 EnvironmentFile=-/etc/proxmox-backup-report/env
-ExecStart=/usr/local/bin/proxmox-backup-report -config /etc/proxmox-backup-report/config.yaml -serve -listen :8080 -interval 1h
+ExecStart=/usr/bin/proxmox-backup-report -config /etc/proxmox-backup-report/config.yaml -serve -listen :8080 -interval 1h
 Restart=on-failure
 # bei Fehlern (z. B. Proxmox kurz weg) 30 s warten statt sofort neu zu starten
 RestartSec=30

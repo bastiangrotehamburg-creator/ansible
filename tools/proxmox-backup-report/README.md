@@ -49,6 +49,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dis
 go test ./...
 ```
 
+Fertige Linux-Pakete (`.deb` für Debian/Ubuntu und `.tar.gz` mit `install.sh` für andere
+Distributionen) baut `sh packaging/build.sh` nach `dist/` (braucht zusätzlich `dpkg-deb`).
+
 ## Installation auf einem Server
 
 Schritt für Schritt in **[INSTALL.md](INSTALL.md)**: Das Programm läuft als Dienst unter dem Benutzer

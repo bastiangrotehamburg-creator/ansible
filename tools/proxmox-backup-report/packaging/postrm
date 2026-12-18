@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+case "$1" in
+remove)
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	;;
+purge)
+	rm -rf /etc/proxmox-backup-report
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	echo "proxmox-backup-report: Konfiguration gelöscht. Datenbank in /var/lib/proxmox-backup-report und Benutzer kennzahlen bleiben erhalten."
+	;;
+esac
+exit 0

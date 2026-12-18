@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+	PBR_BIN=/usr/bin/proxmox-backup-report
+	PBR_EXAMPLE=/usr/share/proxmox-backup-report/config.example.yaml
+	. /usr/share/proxmox-backup-report/common.sh
+	# Unit einer früheren Installation von Hand bzw. per install.sh würde die des Pakets überdecken
+	old=/etc/systemd/system/$PBR_UNIT
+	if [ -f "$old" ] && [ ! -L "$old" ] && grep -q "Proxmox-Sicherungs" "$old"; then
+		mv "$old" "$old.vor-paket"
+		pbr_say "alte Dienst-Datei nach $old.vor-paket verschoben"
+	fi
+	pbr_user
+	pbr_cleanup_old
+	pbr_files
+	pbr_service
+fi
+exit 0
