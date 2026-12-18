@@ -240,8 +240,12 @@ pro Cluster etwa „Cluster Hamburg: 12 Task-Logs gelesen, 0 aus der Datenbank �
 gegebenenfalls Fehlermeldungen (siehe Schritt 14):
 
 ```bash
-journalctl -u proxmox-backup-report -n 50
+sudo journalctl -u proxmox-backup-report -n 50
 ```
+
+Ohne `sudo` meldet `journalctl` „No entries“ und den Hinweis auf die Gruppen `adm` und
+`systemd-journal`: Normale Benutzer sehen die Meldungen von Diensten nicht. Wer das Log öfter ohne
+`sudo` lesen will, kommt in die Gruppe `adm` (`sudo usermod -aG adm DEIN-BENUTZER`, danach neu anmelden).
 
 Antwortet die Weboberfläche?
 
@@ -323,7 +327,7 @@ sudo systemctl start proxmox-backup-report
 
 ## 14. Fehlersuche
 
-Die Meldungen stehen in `journalctl -u proxmox-backup-report` und oben auf der Weboberfläche.
+Die Meldungen stehen in `sudo journalctl -u proxmox-backup-report` und oben auf der Weboberfläche.
 
 | Meldung | Ursache | Lösung |
 |---|---|---|
