@@ -71,10 +71,21 @@ CREATE TABLE IF NOT EXISTS checks (
 CREATE INDEX IF NOT EXISTS checks_ts ON checks (ts);
 `
 
+const writeHint = " (output_dir bzw. database muss auf einen Ordner zeigen, in den der Benutzer des Programms " +
+	"schreiben darf; als Dienst: /var/lib/proxmox-backup-report)"
+
 func openStore(path string, loc *time.Location) (*Store, bool, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, false, err
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, false, fmt.Errorf("Datenbank %s: %w%s", path, err, writeHint)
 	}
+	// SQLite legt neben der Datei weitere an (-wal, -shm): der Ordner muss beschreibbar sein
+	f, err := os.CreateTemp(dir, ".schreibtest-*")
+	if err != nil {
+		return nil, false, fmt.Errorf("Datenbank %s: Ordner %s nicht beschreibbar: %w%s", path, dir, err, writeHint)
+	}
+	f.Close()
+	os.Remove(f.Name())
 	_, statErr := os.Stat(path)
 	isNew := os.IsNotExist(statErr)
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
