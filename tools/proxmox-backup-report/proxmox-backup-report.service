@@ -1,13 +1,13 @@
 # Dienst mit Weboberfläche (http://<host>:8080/), Abfrage stündlich.
-# Läuft als eigener Systembenutzer "backupreport", nicht als root. Installation: siehe README.md, "Installation auf einem Server".
+# Läuft als Benutzer "kennzahlen", nicht als root. Installation: siehe INSTALL.md.
 [Unit]
 Description=Proxmox-Sicherungsübersicht
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-User=backupreport
-Group=backupreport
+User=kennzahlen
+Group=kennzahlen
 # legt /var/lib/proxmox-backup-report an und gibt es dem Benutzer (Datenbank, Berichte)
 StateDirectory=proxmox-backup-report
 StateDirectoryMode=0750

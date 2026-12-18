@@ -416,6 +416,12 @@ func runServer(ctx context.Context, cfg *Config, store *Store, listen string, in
 		}
 		log.Printf("Abfrage: %s – %d OK, %d Warnung, %d Fehler, %d nicht geschützt, %d Cluster-Probleme",
 			r.Summary.State, r.Summary.OK, r.Summary.Warning, r.Summary.Error, r.Summary.Unprotected, r.Summary.ClusterErrors)
+		for _, c := range r.Clusters {
+			log.Printf("  %s: %d Task-Logs gelesen, %d aus der Datenbank übernommen", c.Name, c.logsRead, c.logsCached)
+			for _, e := range c.Errors {
+				log.Printf("  %s: %s", c.Name, e)
+			}
+		}
 		// Im Dienst nur bei Statuswechsel mailen (bzw. beim Start, wenn es Probleme gibt).
 		changed := r.Summary.State != prevState && (prevState != "" || r.Summary.State != "ok")
 		prevState = r.Summary.State
