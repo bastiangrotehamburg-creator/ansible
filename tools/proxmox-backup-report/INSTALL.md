@@ -327,7 +327,7 @@ sudo systemctl start proxmox-backup-report
 
 ## 14. Fehlersuche
 
-Die Meldungen stehen in `sudo journalctl -u proxmox-backup-report` und oben auf der Weboberfläche.
+Die Meldungen stehen in `sudo journalctl -u proxmox-backup-report -l --no-pager` (`-l`: lange Zeilen nicht abschneiden) und oben auf der Weboberfläche.
 
 | Meldung | Ursache | Lösung |
 |---|---|---|
@@ -337,9 +337,11 @@ Die Meldungen stehen in `sudo journalctl -u proxmox-backup-report` und oben auf 
 | `x509: certificate signed by unknown authority` | Proxmox-CA fehlt | Schritt 6 |
 | `x509: certificate is valid for pve1, not …` | `api_url` passt nicht zum Zertifikat | Hostnamen aus dem Zertifikat in `api_url` verwenden |
 | `connection refused` / `timeout` | Proxmox nicht erreichbar | Netz, Firewall, Port 8006 prüfen: `curl -k https://pve1:8006` |
-| `permission denied` beim Lesen der Konfiguration | Gruppe oder Rechte falsch | `sudo ls -l /etc/proxmox-backup-report`; Gruppe muss `kennzahlen` sein, Rechte 0750 bzw. 0640 |
 | `Ausgabe schreiben: … read-only file system` | `output_dir` zeigt nicht auf `/var/lib/proxmox-backup-report` | `output_dir` korrigieren |
 | `bind: address already in use` | Port 8080 belegt | anderen Port in `ExecStart` (Schritt 11) |
+| `Konfiguration: open /etc/proxmox-backup-report/config.yaml: permission denied` | `kennzahlen` darf Ordner oder Datei nicht lesen | `sudo chown root:kennzahlen /etc/proxmox-backup-report /etc/proxmox-backup-report/config.yaml`, Rechte 0750 bzw. 0640; testen mit `sudo -u kennzahlen head -3 /etc/proxmox-backup-report/config.yaml` |
+| `Konfiguration: open …: no such file or directory` | Datei fehlt oder heißt anders | Schritt 5; Name genau `config.yaml` |
+| `Start request repeated too quickly` | mehrere Fehlstarts hintereinander | Ursache beheben, dann `sudo systemctl reset-failed proxmox-backup-report && sudo systemctl restart proxmox-backup-report` |
 | `user kennzahlen does not exist` / Status `217/USER` | Benutzer fehlt | Schritt 2 |
 | Größe und Verifizierung leer | Token darf Storage-Inhalt nicht lesen | optionale Rolle in Schritt 1 oder `check_storage: false` |
 
