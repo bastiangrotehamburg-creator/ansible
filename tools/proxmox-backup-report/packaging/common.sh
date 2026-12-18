@@ -81,8 +81,14 @@ pbr_check_config() {
 
 # Dienst aktivieren und (neu) starten. Bei neuer Konfiguration nur aktivieren.
 pbr_service() {
-	systemctl daemon-reload
-	systemctl enable "$PBR_UNIT" >/dev/null 2>&1 || true
+	if [ ! -d /run/systemd/system ]; then
+		# z. B. in einem Container oder chroot: Dateien sind eingerichtet, nur der Dienst nicht
+		pbr_say "systemd läuft nicht – Dienst wird nicht eingerichtet. Später: sudo systemctl enable --now $PBR_UNIT"
+		return 0
+	fi
+	# Fehler hier dürfen die Installation nicht abbrechen; der Zustand wird am Ende gemeldet
+	systemctl daemon-reload || pbr_say "WARNUNG: systemctl daemon-reload fehlgeschlagen"
+	systemctl enable "$PBR_UNIT" >/dev/null 2>&1 || pbr_say "WARNUNG: Dienst konnte nicht aktiviert werden"
 	if [ "$PBR_NEW_CONFIG" = 1 ]; then
 		pbr_say "Dienst eingerichtet, aber noch nicht gestartet."
 		pbr_say "Nächste Schritte:"
@@ -93,7 +99,7 @@ pbr_service() {
 	fi
 	pbr_check_config
 	systemctl reset-failed "$PBR_UNIT" >/dev/null 2>&1 || true
-	systemctl restart "$PBR_UNIT"
+	systemctl restart "$PBR_UNIT" || true
 	sleep 3
 	if systemctl is-active --quiet "$PBR_UNIT"; then
 		pid=$(systemctl show -p MainPID --value "$PBR_UNIT" 2>/dev/null || true)

@@ -38,7 +38,7 @@ uninstall | purge)
 	systemctl disable --now "$PBR_UNIT" >/dev/null 2>&1 || true
 	rm -f /etc/systemd/system/"$PBR_UNIT" "$PBR_BIN" /usr/local/bin/proxmox-backup-report
 	rm -rf /usr/share/proxmox-backup-report
-	systemctl daemon-reload
+	systemctl daemon-reload || true
 	if [ "$1" = purge ]; then
 		rm -rf "$PBR_ETC"
 		pbr_say "Konfiguration $PBR_ETC gelöscht"
