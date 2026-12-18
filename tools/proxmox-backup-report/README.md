@@ -20,8 +20,8 @@ Pro Cluster genügt ein Node; alle Cluster werden parallel abgefragt.
 (Standard 26 h, pro Cluster/VM einstellbar) → **Fehler**. Wird eine VM seltener als täglich gesichert
 (z. B. `mon..fri 00:00` oder `sun 01:00`), leitet das Programm die Grenze aus dem Zeitplan ihrer Jobs ab:
 längste Pause zwischen zwei geplanten Läufen plus 2 h Puffer (Mo–Fr → 74 h, wöchentlich → 170 h);
-abschaltbar mit `max_age_from_schedule: false`, feste Werte pro VM per `max_age_hours_vm`. Ein Lauf mit Warnungen oder Verifizierung Lauf mit Warnungen oder Verifizierung
-fehlgeschlagen → **Warnung**. Ist ein Cluster nicht erreichbar, erscheint er als Fehler, die übrigen werden
+abschaltbar mit `max_age_from_schedule: false`, feste Werte pro VM per `max_age_hours_vm`. Ein Lauf mit
+Warnungen oder fehlgeschlagener Verifizierung → **Warnung**. Ist ein Cluster nicht erreichbar, erscheint er als Fehler, die übrigen werden
 trotzdem ausgewertet. Im Verlauf zählt pro Tag der letzte Lauf; ein Task-Ergebnis hat Vorrang vor einer
 Backup-Datei.
 
