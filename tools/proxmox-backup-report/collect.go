@@ -426,6 +426,9 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 				continue
 			}
 			start := t.num("starttime")
+			if start < since {
+				continue // außerhalb des Zeitraums (falls die API "since" nicht beachtet)
+			}
 			upid := t.str("upid")
 			status := taskResult(t.str("status"), t.has("endtime"))
 			evs, cached := c.known[cc.Name][upid]

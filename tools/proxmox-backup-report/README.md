@@ -46,6 +46,53 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dis
 go test ./...
 ```
 
+## Installation auf einem Server
+
+Das Programm läuft als eigener Systembenutzer `backupreport` ohne Anmelde-Shell, **nicht als root**.
+Nur die Installation selbst (Dateien kopieren, Dienst einrichten) braucht root bzw. `sudo`.
+Port 8080 liegt über 1024, dafür sind keine besonderen Rechte nötig.
+
+```bash
+# 1. Systembenutzer anlegen (ohne Login, ohne Home-Verzeichnis)
+sudo useradd --system --user-group --no-create-home --home-dir /var/lib/proxmox-backup-report \
+  --shell /usr/sbin/nologin backupreport
+
+# 2. Programm (gehört root, der Dienst-Benutzer kann es nur ausführen, nicht ändern)
+sudo install -m 0755 -o root -g root dist/proxmox-backup-report /usr/local/bin/
+
+# 3. Konfiguration: lesbar für backupreport, änderbar nur durch root
+sudo install -d -m 0750 -o root -g backupreport /etc/proxmox-backup-report
+sudo install -m 0640 -o root -g backupreport config.example.yaml /etc/proxmox-backup-report/config.yaml
+sudoedit /etc/proxmox-backup-report/config.yaml
+
+# 4. Secrets: nur root kann sie lesen; systemd übergibt sie dem Dienst beim Start
+sudo install -m 0600 -o root -g root /dev/null /etc/proxmox-backup-report/env
+sudoedit /etc/proxmox-backup-report/env
+#   PVE_HAMBURG_TOKEN=...
+#   WEB_PASSWORD=...
+
+# 5. Dienst einrichten und starten
+sudo install -m 0644 proxmox-backup-report.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now proxmox-backup-report
+systemctl status proxmox-backup-report
+journalctl -u proxmox-backup-report -f
+```
+
+Datenbank und Berichte liegen in `/var/lib/proxmox-backup-report` (gehört `backupreport`, Rechte 0750).
+`output_dir` in der Konfiguration muss auf diesen Ordner zeigen – der Dienst darf sonst nirgends schreiben.
+Eine CA-Datei für selbstsignierte Proxmox-Zertifikate (`ca_file`) legst du nach
+`/etc/proxmox-backup-report/` (Rechte 0644 oder 0640 mit Gruppe `backupreport`).
+
+Prüfen, unter welchem Benutzer der Dienst läuft:
+
+```bash
+ps -o user,pid,cmd -C proxmox-backup-report
+```
+
+**Update:** neue Datei wie in Schritt 2 installieren, dann `sudo systemctl restart proxmox-backup-report`.
+Die Datenbank bleibt erhalten.
+
 ## Benutzung
 
 Konfiguration: `config.example.yaml` kopieren und anpassen. Token-Secrets als `${VAR}` eintragen und per
