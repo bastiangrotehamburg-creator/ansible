@@ -31,6 +31,7 @@ type event struct {
 	sizeBytes    int64
 	storage      string
 	verification string
+	final        bool // Task-Ergebnis: Task beendet und Log vollständig gelesen
 }
 
 type HistoryCell struct {
@@ -89,6 +90,8 @@ type Cluster struct {
 	Jobs    []JobInfo  `json:"jobs"`
 	Summary Summary    `json:"summary"`
 	Trend   []TrendDay `json:"trend"`
+
+	logsRead, logsCached int // Task-Logs bei Proxmox gelesen bzw. aus der Datenbank übernommen
 }
 
 // vmResult ist das Ergebnis einer VM innerhalb eines vzdump-Task-Logs.
@@ -203,6 +206,8 @@ func firstLine(s string) string {
 type collector struct {
 	cfg *Config
 	now time.Time
+	// known: bereits vollständig gespeicherte Tasks, Cluster -> UPID -> VMID -> Ergebnis
+	known map[string]map[string]map[string]event
 }
 
 func (c *collector) fmtTS(ts int64) string {
@@ -278,6 +283,57 @@ func fmtBytes(n int64) string {
 		f /= 1024
 	}
 	return ""
+}
+
+// taskEvents liest das Log eines vzdump-Tasks und liefert ein Ergebnis pro VM.
+// VMs, deren Sicherung noch läuft, landen in running statt im Ergebnis.
+func (c *collector) taskEvents(ctx context.Context, api *Client, node string, t obj, status string,
+	running map[string]bool, errorf func(string, ...any)) map[string]event {
+	start := t.num("starttime")
+	upid := t.str("upid")
+	// final: Task beendet und Log gelesen – dann muss das Log nie wieder geholt werden
+	final := status != "running"
+	perVM := map[string]*vmResult{}
+	logLines, err := api.list(ctx, "/nodes/"+seg(node)+"/tasks/"+seg(upid)+"/log", url.Values{"limit": {"100000"}})
+	if err != nil {
+		errorf("Task-Log %s nicht lesbar: %v", upid, err)
+		final = false
+	} else {
+		lines := make([]string, len(logLines))
+		for i, l := range logLines {
+			lines[i] = l.str("t")
+		}
+		perVM = parseVzdumpLog(lines)
+	}
+	if len(perVM) == 0 && t.has("id") {
+		perVM[t.str("id")] = &vmResult{result: status, message: t.str("status")}
+	}
+	evs := map[string]event{}
+	for vmid, res := range perVM {
+		result := res.result
+		if result == "running" && status != "running" {
+			// Task beendet, VM aber ohne Abschluss-Zeile -> Status des Tasks übernehmen
+			result = status
+			if res.message == "" {
+				res.message = t.str("status")
+			}
+		}
+		if result == "running" {
+			running[vmid] = true
+			continue
+		}
+		msg := res.message
+		if msg == "" && len(res.warnings) > 0 {
+			w := res.warnings
+			if len(w) > 3 {
+				w = w[:3]
+			}
+			msg = strings.Join(w, "; ")
+		}
+		evs[vmid] = event{ts: start, result: result, message: msg, duration: res.duration, source: "task",
+			ref: upid, sizeBytes: parseSize(res.size), final: final}
+	}
+	return evs
 }
 
 func (c *collector) collect(ctx context.Context, cc ClusterConfig) *Cluster {
@@ -372,50 +428,23 @@ func (c *collector) collectInto(ctx context.Context, cc ClusterConfig, out *Clus
 			start := t.num("starttime")
 			upid := t.str("upid")
 			status := taskResult(t.str("status"), t.has("endtime"))
-			perVM := map[string]*vmResult{}
-			logLines, err := api.list(ctx, "/nodes/"+seg(node)+"/tasks/"+seg(upid)+"/log", url.Values{"limit": {"100000"}})
-			if err != nil {
-				errorf("Task-Log %s nicht lesbar: %v", upid, err)
+			evs, cached := c.known[cc.Name][upid]
+			if cached && status != "running" {
+				// beendeter Task, schon vollständig in der Datenbank: Log nicht erneut lesen
+				out.logsCached++
 			} else {
-				lines := make([]string, len(logLines))
-				for i, l := range logLines {
-					lines[i] = l.str("t")
-				}
-				perVM = parseVzdumpLog(lines)
+				evs = c.taskEvents(ctx, api, node, t, status, running, errorf)
+				out.logsRead++
 			}
-			if len(perVM) == 0 && t.has("id") {
-				perVM[t.str("id")] = &vmResult{result: status, message: t.str("status")}
-			}
-			for vmid, res := range perVM {
-				result := res.result
-				if result == "running" && status != "running" {
-					// Task beendet, VM aber ohne Abschluss-Zeile -> Status des Tasks übernehmen
-					result = status
-					if res.message == "" {
-						res.message = t.str("status")
-					}
-				}
-				if result == "running" {
-					running[vmid] = true
-					continue
-				}
-				msg := res.message
-				if msg == "" && len(res.warnings) > 0 {
-					w := res.warnings
-					if len(w) > 3 {
-						w = w[:3]
-					}
-					msg = strings.Join(w, "; ")
-				}
-				if result == "ok" || result == "warning" {
+			for vmid, ev := range evs {
+				if ev.result == "ok" || ev.result == "warning" {
 					if start > lastOK[vmid] {
 						lastOK[vmid] = start
 					}
 				}
-				events[vmid] = append(events[vmid], event{ts: start, result: result, message: msg,
-					duration: res.duration, source: "task", ref: upid, sizeBytes: parseSize(res.size)})
+				events[vmid] = append(events[vmid], ev)
 				if r, ok := lastRun[vmid]; !ok || start > r.time {
-					lastRun[vmid] = &run{start, result, msg, res.duration, res.size, upid}
+					lastRun[vmid] = &run{start, ev.result, ev.message, ev.duration, fmtBytes(ev.sizeBytes), upid}
 				}
 			}
 		}

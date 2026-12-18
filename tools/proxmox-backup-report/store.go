@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS runs (
 	ref          TEXT    NOT NULL,   -- UPID bzw. volid
 	storage      TEXT    NOT NULL DEFAULT '',
 	verification TEXT    NOT NULL DEFAULT '',
+	final        INTEGER NOT NULL DEFAULT 0, -- Task beendet und Log vollständig gelesen
 	UNIQUE (cluster, vmid, source, ref)
 );
 CREATE INDEX IF NOT EXISTS runs_vm   ON runs (cluster, vmid, started_at);
@@ -85,7 +86,66 @@ func openStore(path string, loc *time.Location) (*Store, bool, error) {
 		db.Close()
 		return nil, false, fmt.Errorf("Datenbank %s: %w", path, err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, false, fmt.Errorf("Datenbank %s aktualisieren: %w", path, err)
+	}
 	return &Store{db: db, loc: loc}, isNew, nil
+}
+
+// migrate ergänzt Spalten, die ältere Datenbanken noch nicht haben.
+func migrate(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('runs')`)
+	if err != nil {
+		return err
+	}
+	cols := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		cols[n] = true
+	}
+	rows.Close()
+	if !cols["final"] {
+		// alte Einträge gelten als unvollständig: ihre Logs werden einmal neu gelesen
+		if _, err := db.Exec(`ALTER TABLE runs ADD COLUMN final INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// knownTasks liefert alle seit since gespeicherten Tasks, die beendet und vollständig gelesen
+// waren (Cluster -> UPID -> VMID -> Ergebnis). Deren Logs müssen nicht erneut geholt werden.
+func (s *Store) knownTasks(since int64) (map[string]map[string]map[string]event, error) {
+	rows, err := s.db.Query(`SELECT cluster, vmid, started_at, result, message, duration_s, size_bytes, ref
+		FROM runs r WHERE source = 'task' AND started_at >= ? AND NOT EXISTS (
+			SELECT 1 FROM runs o WHERE o.cluster = r.cluster AND o.source = 'task' AND o.ref = r.ref AND o.final = 0)`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]map[string]event{}
+	for rows.Next() {
+		var cluster, result, msg, ref string
+		var vmid int
+		var ts, dur, size int64
+		if err := rows.Scan(&cluster, &vmid, &ts, &result, &msg, &dur, &size, &ref); err != nil {
+			return nil, err
+		}
+		if out[cluster] == nil {
+			out[cluster] = map[string]map[string]event{}
+		}
+		if out[cluster][ref] == nil {
+			out[cluster][ref] = map[string]event{}
+		}
+		out[cluster][ref][strconv.Itoa(vmid)] = event{ts: ts, result: result, message: msg, duration: fmtDuration(dur),
+			source: "task", ref: ref, sizeBytes: size, final: true}
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -131,13 +191,13 @@ type execer interface {
 }
 
 func insertRun(tx execer, cluster string, vmid int, ev event) error {
-	_, err := tx.Exec(`INSERT INTO runs (cluster, vmid, started_at, result, message, duration_s, size_bytes, source, ref, storage, verification)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)
+	_, err := tx.Exec(`INSERT INTO runs (cluster, vmid, started_at, result, message, duration_s, size_bytes, source, ref, storage, verification, final)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT (cluster, vmid, source, ref) DO UPDATE SET result=excluded.result, message=excluded.message,
-			duration_s=excluded.duration_s, verification=excluded.verification,
+			duration_s=excluded.duration_s, verification=excluded.verification, final=excluded.final,
 			size_bytes=CASE WHEN excluded.size_bytes > 0 THEN excluded.size_bytes ELSE runs.size_bytes END`,
 		cluster, vmid, ev.ts, ev.result, truncate(ev.message, 1000), parseDuration(ev.duration), ev.sizeBytes,
-		ev.source, ev.ref, ev.storage, ev.verification)
+		ev.source, ev.ref, ev.storage, ev.verification, boolInt(ev.final))
 	return err
 }
 

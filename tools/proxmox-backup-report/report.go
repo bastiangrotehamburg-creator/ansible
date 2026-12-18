@@ -64,7 +64,11 @@ func summarize(guests []*Guest, errors int) Summary {
 // berechnet den Verlauf aus allen gespeicherten Läufen.
 func buildReport(ctx context.Context, cfg *Config, store *Store) (*Report, *History, error) {
 	now := time.Now().In(cfg.location)
-	col := &collector{cfg: cfg, now: now}
+	known, err := store.knownTasks(now.Add(-time.Duration(cfg.LookbackDays+1) * 24 * time.Hour).Unix())
+	if err != nil {
+		return nil, nil, fmt.Errorf("Datenbank lesen: %w", err)
+	}
+	col := &collector{cfg: cfg, now: now, known: known}
 	clusters := make([]*Cluster, len(cfg.Clusters))
 	var wg sync.WaitGroup
 	for i, cc := range cfg.Clusters {

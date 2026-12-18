@@ -73,6 +73,11 @@ nötig): jeder Sicherungslauf mit Ergebnis, Meldung, Dauer und Größe sowie jed
 Storages. Proxmox kann danach alte Task-Logs und Backups löschen – die Auswertung bleibt erhalten
 (Standard: 2 Jahre, `database_retention_days`). Auch der einmalige Lauf per Cron schreibt in die Datenbank.
 
+Das Log eines Sicherungs-Tasks wird nur einmal gelesen: Ist der Task beendet und sein Ergebnis
+vollständig gespeichert, übernimmt jede weitere Abfrage es aus der Datenbank. Neu gelesen werden nur
+neue Tasks, noch laufende Tasks und Tasks, deren Log beim letzten Mal nicht lesbar war. Die Ausgabe
+zeigt pro Cluster „x Task-Logs gelesen, y aus der Datenbank übernommen“.
+
 | Seite | Inhalt |
 |---|---|
 | `/` Übersicht | **Letzte Nacht**: „41 / 43 gesichert“, Liste der fehlgeschlagenen und nicht gelaufenen VMs, die letzten 7 Nächte; darunter aktueller Status aller VMs mit Tagesleiste |

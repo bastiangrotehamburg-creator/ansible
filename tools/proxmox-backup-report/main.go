@@ -152,6 +152,7 @@ func printSummary(r *Report) {
 	fmt.Printf("Gesamt: %d Gäste | OK: %d | Warnung: %d | Fehler: %d | Nicht geschützt: %d | Cluster-Probleme: %d\n",
 		s.Total, s.OK, s.Warning, s.Error, s.Unprotected, s.ClusterErrors)
 	for _, c := range r.Clusters {
+		fmt.Printf("  %s: %d Task-Logs gelesen, %d aus der Datenbank übernommen\n", c.Name, c.logsRead, c.logsCached)
 		for _, e := range c.Errors {
 			fmt.Printf("  %s: %s\n", c.Name, e)
 		}

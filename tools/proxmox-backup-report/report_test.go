@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -65,6 +67,9 @@ func TestJobCovers(t *testing.T) {
 }
 
 // fakePVE simuliert die benötigten Endpunkte der Proxmox-API.
+// logRequests zählt die Abrufe von Task-Logs beim simulierten Proxmox.
+var logRequests atomic.Int64
+
 func fakePVE(t *testing.T, now time.Time) *httptest.Server {
 	n := now.Unix()
 	const D = 86400
@@ -129,6 +134,7 @@ func fakePVE(t *testing.T, now time.Time) *httptest.Server {
 		case len(parts) == 3 && parts[2] == "tasks":
 			data = tasks[parts[1]]
 		case len(parts) == 5 && parts[2] == "tasks":
+			logRequests.Add(1)
 			var lines []m
 			for i, l := range logs[parts[3]] {
 				lines = append(lines, m{"n": i + 1, "t": l})
@@ -174,13 +180,33 @@ func TestBuildReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	logRequests.Store(0)
 	r, err := runOnce(context.Background(), cfg, store, func(*Report) bool { return false })
 	if err != nil {
 		t.Fatal(err)
 	}
-	// zweiter Lauf: keine doppelten Einträge in der Datenbank
-	if _, err := runOnce(context.Background(), cfg, store, func(*Report) bool { return false }); err != nil {
+	if got := logRequests.Load(); got != 4 {
+		t.Errorf("erster Lauf: %d Task-Logs gelesen, erwartet 4", got)
+	}
+	// zweiter Lauf: keine doppelten Einträge, nur das Log des laufenden Tasks wird erneut gelesen
+	logRequests.Store(0)
+	r2, err := runOnce(context.Background(), cfg, store, func(*Report) bool { return false })
+	if err != nil {
 		t.Fatal(err)
+	}
+	if got := logRequests.Load(); got != 1 {
+		t.Errorf("zweiter Lauf: %d Task-Logs gelesen, erwartet 1 (nur der laufende Task)", got)
+	}
+	if c := r2.Clusters[0]; c.logsRead != 1 || c.logsCached != 3 {
+		t.Errorf("zweiter Lauf: gelesen %d, übernommen %d, erwartet 1/3", c.logsRead, c.logsCached)
+	}
+	// Ergebnis aus der Datenbank muss dem frisch gelesenen entsprechen
+	for i, g := range r.Clusters[0].Guests {
+		g2 := r2.Clusters[0].Guests[i]
+		if g.VMID != g2.VMID || g.Status != g2.Status || g.Reason != g2.Reason || g.LastResult != g2.LastResult ||
+			g.LastRun != g2.LastRun || g.Duration != g2.Duration || g.UPID != g2.UPID {
+			t.Errorf("VM %d: erster Lauf %+v, zweiter Lauf %+v", g.VMID, *g, *g2)
+		}
 	}
 	var n int
 	store.db.QueryRow(`SELECT COUNT(*) FROM runs WHERE source = 'task'`).Scan(&n)
@@ -469,5 +495,42 @@ func TestNightMarkRunning(t *testing.T) {
 	n.markRunning(map[string]bool{"C|7": true})
 	if n.Missing != 0 || n.Running != 1 || len(n.Problems) != 0 || n.State != "ok" {
 		t.Errorf("%+v", n)
+	}
+}
+
+// Ältere Datenbanken bekommen die Spalte final; ihre Tasks gelten als unvollständig
+// und werden einmal neu gelesen.
+func TestMigrateFinal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alt.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, vmid INTEGER NOT NULL,
+		started_at INTEGER NOT NULL, result TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', duration_s INTEGER NOT NULL DEFAULT 0,
+		size_bytes INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, ref TEXT NOT NULL, storage TEXT NOT NULL DEFAULT '',
+		verification TEXT NOT NULL DEFAULT '', UNIQUE (cluster, vmid, source, ref));
+		INSERT INTO runs (cluster, vmid, started_at, result, source, ref) VALUES ('A', 100, 1000, 'ok', 'task', 'UPID:x');`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	store, _, err := openStore(path, time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	known, err := store.knownTasks(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(known) != 0 {
+		t.Errorf("alte Einträge dürfen nicht als vollständig gelten: %v", known)
+	}
+	if err := insertRun(store.db, "A", 100, event{ts: 1000, result: "ok", source: "task", ref: "UPID:x", final: true}); err != nil {
+		t.Fatal(err)
+	}
+	known, _ = store.knownTasks(0)
+	if ev, ok := known["A"]["UPID:x"]["100"]; !ok || ev.result != "ok" {
+		t.Errorf("nach erneutem Lesen erwartet vollständig: %v", known)
 	}
 }
